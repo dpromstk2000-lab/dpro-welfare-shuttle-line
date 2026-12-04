@@ -1,0 +1,198 @@
+name: DPRO SHUTTLE R1B facility settings UI
+'on':
+  workflow_dispatch: {}
+  push:
+    branches:
+    - main
+    paths:
+    - .github/workflows/dpro-shuttle-r1b-settings-ui.yml
+permissions:
+  contents: write
+concurrency:
+  group: shuttle-r1b-settings-ui
+  cancel-in-progress: false
+jobs:
+  qa:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Install isolated browser QA
+      run: |
+        python3 -m pip install playwright==1.51.0
+        python3 -m playwright install --with-deps chromium
+    - name: Patch only production admin UI
+      run: |
+        cat > /tmp/shuttle-settings-ui.js <<'DPRO_UI'
+          // R1B: named admin staff only. Server revalidates the role and tenant.
+          const settingsTextFieldsR1B = ["facilityName", "phone", "address", "businessStartTime", "businessEndTime", "changeDeadlineTime"];
+          const settingsBoolFieldsR1B = ["sameDayChangeAllowed", "notifyPreviousDay", "notifyDeparture", "notifyBoarding", "notifyArrival"];
+          function canEditFacilitySettingsR1B() {
+            return !mockMode && state.role === "admin" && state.loginMode === "staff";
+          }
+          function verifySettingsR1B(s) {
+            if (!s || s.scheduleStepMinutes !== 5 || [...settingsTextFieldsR1B, "facilityRevision", "settingsRevision"].some(k => typeof s[k] !== "string") || settingsBoolFieldsR1B.some(k => typeof s[k] !== "boolean")) throw new Error("事業所設定の取得結果を確認できませんでした。");
+            return s;
+          }
+          async function loadFacilitySettingsR1B() {
+            state.data.facilitySettingsR1B = null;
+            if (!canEditFacilitySettingsR1B()) { renderFacilitySettingsR1B(); return; }
+            const token = state.token;
+            const result = await api("/v1/facility/settings");
+            if (state.token !== token || state.activeSection !== "settings") return;
+            state.data.facilitySettingsR1B = verifySettingsR1B(result.settings);
+            renderFacilitySettingsR1B();
+          }
+          function renderFacilitySettingsR1B() {
+            const content = document.getElementById("main-content");
+            if (!content) return;
+            const back = '<button type="button" class="button button-secondary" data-section="today">← 当日運行へ戻る</button>';
+            if (!canEditFacilitySettingsR1B()) {
+              content.innerHTML = `<section class="panel"><div class="panel-body"><h2>事業所設定</h2><p>${mockMode ? "旧プレビューでは設定編集を行いません。公開模擬DEMOでお試しください。" : "事業所設定を編集するには、管理者権限を持つスタッフIDでログインしてください。管理コードだけでは編集できません。"}</p>${mockMode ? '<a class="button" href="shuttle-owner-demo.html?role=owner&amp;section=settings">事業所設定DEMOを開く</a>' : ''}${back}</div></section>`;
+              return;
+            }
+            const s = state.data.facilitySettingsR1B;
+            if (!s) { renderSectionError(new Error("設定を再取得してください。")); return; }
+            const check = (k, label) => `<div class="field"><label><input type="checkbox" name="${k}" ${s[k] ? 'checked' : ''}> ${label}</label></div>`;
+            content.innerHTML = `<section class="content-header"><div><h2 class="content-title">事業所設定</h2><p class="content-description">管理者専用・既存の送迎予定を保護して保存します。</p></div>${back}</section>
+              <form id="facility-settings-r1b">
+                <section class="panel"><header class="panel-header"><h2 class="panel-title">基本情報</h2></header><div class="panel-body form-grid">
+                  ${textField("facilityName", "事業所名", {required:true,maxlength:100,value:s.facilityName})}
+                  ${textField("phone", "電話番号", {type:"tel",maxlength:40,value:s.phone})}
+                  ${textField("address", "所在地", {maxlength:300,value:s.address})}
+                  <div class="field"><label>事業所コード（変更不可）</label><p>${escapeHtml(state.facility?.facilityCode || "―")}</p></div>
+                </div></section>
+                <section class="panel"><header class="panel-header"><h2 class="panel-title">送迎運用設定</h2></header><div class="panel-body form-grid">
+                  ${timeField("businessStartTime","運行開始時刻",s.businessStartTime)}
+                  ${timeField("businessEndTime","運行終了時刻",s.businessEndTime)}
+                  ${timeField("changeDeadlineTime","変更受付締切",s.changeDeadlineTime)}
+                  ${check("sameDayChangeAllowed","当日の変更受付を許可")}
+                  <p>送迎時刻は5分固定です。変更受付の実運用制御は契約時の検証対象です。</p>
+                </div></section>
+                <section class="panel"><header class="panel-header"><h2 class="panel-title">通知設定</h2></header><div class="panel-body form-grid">
+                  ${check("notifyPreviousDay","前日案内")}${check("notifyDeparture","出発通知")}${check("notifyBoarding","乗車通知")}${check("notifyArrival","到着通知")}
+                  <p>設定値のみ保存します。ここからLINE通知は送信しません。</p>
+                </div></section>
+                <div class="action-row"><button type="submit" class="button">設定を保存</button><button type="button" class="button button-secondary" data-action="refresh">取消・再取得</button></div>
+              </form>`;
+            document.getElementById("facility-settings-r1b").addEventListener("submit", saveFacilitySettingsR1B);
+          }
+          async function saveFacilitySettingsR1B(event) {
+            event.preventDefault();
+            const form = event.currentTarget, s = state.data.facilitySettingsR1B;
+            if (!canEditFacilitySettingsR1B() || !s || state.activeSection !== "settings" || form.dataset.saving === "1" || !form.reportValidity()) return;
+            const data = new FormData(form);
+            const body = Object.fromEntries(settingsTextFieldsR1B.map(k => [k,String(data.get(k) || "").trim()]));
+            for (const k of settingsBoolFieldsR1B) body[k] = data.has(k);
+            body.facilityRevision = s.facilityRevision; body.settingsRevision = s.settingsRevision;
+            if (!body.facilityName || (body.phone && !isValidPhone(body.phone)) || [body.businessStartTime,body.businessEndTime,body.changeDeadlineTime].some(t => !isFiveMinuteStep(t)) || body.businessStartTime >= body.businessEndTime) { showToast("事業所情報と5分単位の運行時刻を確認してください。", "error"); return; }
+            const token = state.token, submit = form.querySelector('[type="submit"]');
+            form.dataset.saving = "1"; setBusy(submit,true,"保存中…");
+            for (const button of form.querySelectorAll('button[type="button"]')) button.disabled = true;
+            try {
+              const saved = await api("/v1/facility/settings",{method:"PATCH",body,idempotent:false});
+              if (saved.saved !== true || saved.lineSent !== false) throw new Error("保存結果を確認できません。再取得してください。");
+              verifySettingsR1B(saved.settings);
+              const readback = await api("/v1/facility/settings");
+              const current = verifySettingsR1B(readback.settings);
+              if (state.token !== token) return;
+              if ([...settingsTextFieldsR1B,...settingsBoolFieldsR1B].some(k => current[k] !== saved.settings[k])) throw new Error("保存後の値が変更されています。再取得してください。");
+              state.facility = {...state.facility,facilityName:current.facilityName}; saveSession();
+              if (state.activeSection === "settings") { state.data.facilitySettingsR1B = current; renderShell(); renderFacilitySettingsR1B(); }
+              showToast("事業所設定を保存し、再取得で確認しました。LINE送信なし。");
+            } catch(error) { if(state.token === token) showToast(friendlyError(error),"error"); }
+            finally { form.dataset.saving = "0"; setBusy(submit,false); for (const button of form.querySelectorAll('button[type="button"]')) button.disabled = false; }
+          }
+        DPRO_UI
+        python3 - <<'DPRO_PATCH'
+        from pathlib import Path
+        import subprocess
+        p=Path('shuttle.js')
+        assert subprocess.check_output(['git','hash-object',str(p)],text=True).strip()=='be56defccb5e0f901f96dc2100b1209c07dab131','STOP: shuttle.js changed'
+        s=p.read_text()
+        def one(a,b):
+         global s
+         assert s.count(a)==1, 'STOP: anchor '+a[:80]
+         s=s.replace(a,b,1)
+        one('    system: {\n      label: "システム確認",','    settings: {\n      label: "事業所設定", shortLabel: "設定", icon: "⚙", description: "管理者専用の事業所情報・送迎運用設定"\n    },\n    system: {\n      label: "システム確認",')
+        one('["today", "riders", "families", "schedules", "resources", "changes", "system"]','["today", "riders", "families", "schedules", "resources", "changes", ...(state.role === "admin" ? ["settings"] : []), "system"]')
+        one('      } else if (state.activeSection === "system") {\n        renderSystem();','      } else if (state.activeSection === "settings") {\n        await loadFacilitySettingsR1B();\n      } else if (state.activeSection === "system") {\n        renderSystem();')
+        one('    state.facility = null;\n    state.data = {','    state.facility = null;\n    state.activeSection = "today";\n    state.data = {')
+        # Functions are inserted before initialization so the const definitions are ready.
+        one('  function initialize() {',Path('/tmp/shuttle-settings-ui.js').read_text()+'\n  function initialize() {')
+        assert 'function renderFacilitySettingsR1B()' in s
+        p.write_text('\n'.join(l.rstrip() for l in s.splitlines()).rstrip()+'\n')
+        DPRO_PATCH
+        node --check shuttle.js
+        git diff --check
+    - name: Exercise settings with isolated mock backend
+      run: |
+        python3 - <<'DPRO_QA'
+        from playwright.sync_api import sync_playwright, expect
+        from pathlib import Path
+        import subprocess, time
+        server=subprocess.Popen(['python3','-m','http.server','8765','--bind','127.0.0.1'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+         time.sleep(1)
+         with sync_playwright() as p:
+          browser=p.chromium.launch(headless=True)
+          for layout,viewport in [('owner.html',{'width':1440,'height':900}),('owner-ipad.html',{'width':820,'height':1180})]:
+           ctx=browser.new_context(viewport=viewport)
+           # Test-only backend, no network connection to Worker/DB.
+           ctx.route('**/*',lambda r: r.continue_() if r.request.url.startswith('http://127.0.0.1:8765/') else r.abort())
+           ctx.add_init_script('''(() => {
+              const rev="2026-12-04T06:00:00+00:00";
+              let settings={facilityName:"QA架空施設",phone:"",address:"",businessStartTime:"07:00",businessEndTime:"20:00",changeDeadlineTime:"17:00",sameDayChangeAllowed:true,notifyPreviousDay:true,notifyDeparture:true,notifyBoarding:false,notifyArrival:true,scheduleStepMinutes:5,facilityRevision:rev,settingsRevision:rev};
+              sessionStorage.setItem("dpro_shuttle_session_v1",JSON.stringify({token:"qa-fake",role:"admin",loginMode:"staff",facility:{facilityCode:"qa",facilityName:settings.facilityName}}));
+              window.qaCalls=[]; window.qaStale=false;
+              window.fetch=async (url,opt={})=>{const u=new URL(url),m=opt.method||"GET";window.qaCalls.push([m,u.pathname]);
+                if(u.pathname==="/v1/dashboard/today")return Response.json({ok:true,dashboard:{runs:[],runCount:0,riderStopCount:0,pendingChangeRequestCount:0}});
+                if(u.pathname==="/v1/facility/settings" && m==="GET")return Response.json({ok:true,settings});
+                if(u.pathname==="/v1/facility/settings" && m==="PATCH"){if(window.qaStale)return Response.json({ok:false,error:{code:"STALE_SETTINGS",message:"設定が他の画面で更新されました。再取得してください。"}},{status:409});const b=JSON.parse(opt.body);if(Object.keys(b).length!==13||"facilityId" in b)throw Error("wrong body");settings={...settings,...b};return Response.json({ok:true,settings,saved:true,lineSent:false});}
+                throw Error("Unexpected mock request "+u.pathname);
+              };
+           })();''')
+           page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+           page.goto('http://127.0.0.1:8765/'+layout)
+           expect(page.locator('.content-title')).to_be_visible()
+           if page.locator('.menu-toggle').is_visible(): page.locator('.menu-toggle').click()
+           page.locator('[data-section="settings"]').click();expect(page.locator('#facility-settings-r1b')).to_be_visible()
+           page.locator('#facility-settings-r1b [name=facilityName]').fill('QA変更済み施設')
+           page.locator('#facility-settings-r1b [name=notifyBoarding]').check()
+           page.locator('#facility-settings-r1b button[type=submit]').click()
+           expect(page.locator('.toast-message').last).to_contain_text('再取得で確認しました')
+           expect(page.locator('.facility-pill')).to_contain_text('QA変更済み施設')
+           expect(page.locator('#facility-settings-r1b [name=facilityName]')).to_have_value('QA変更済み施設')
+           expect(page.locator('#facility-settings-r1b [name=notifyBoarding]')).to_be_checked()
+           calls=page.evaluate('window.qaCalls');assert calls.count(['GET','/v1/facility/settings'])>=2 and calls.count(['PATCH','/v1/facility/settings'])==1,calls
+           page.evaluate('window.qaStale=true');page.locator('#facility-settings-r1b [name=facilityName]').fill('QA競合');page.locator('#facility-settings-r1b button[type=submit]').click();expect(page.locator('.toast-message').last).to_contain_text('他の画面で更新')
+           page.locator('#facility-settings-r1b [data-action=refresh]').click();expect(page.locator('#facility-settings-r1b [name=facilityName]')).to_have_value('QA変更済み施設')
+           assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),layout
+           assert not errors,errors
+           print('PASS:',layout,'settings read/save/readback, conflict, cancel, viewport; external network blocked')
+           ctx.close()
+          # Code-only admin/dispatcher do not get an editable form. API mock tracks unexpected calls.
+          for role,mode in [('admin','admin'),('dispatcher','staff')]:
+           ctx=browser.new_context(viewport={'width':1440,'height':900});ctx.route('**/*',lambda r:r.continue_() if r.request.url.startswith('http://127.0.0.1:8765/') else r.abort())
+           ctx.add_init_script(f'''sessionStorage.setItem('dpro_shuttle_session_v1',JSON.stringify({{token:'qa-fake',role:{role!r},loginMode:{mode!r},facility:{{facilityCode:'qa',facilityName:'QA'}}}}));window.fetch=async(url,opt)=>{{if(new URL(url).pathname!='/v1/dashboard/today')throw Error('unexpected request');return Response.json({{ok:true,dashboard:{{runs:[]}}}})}};''')
+           page=ctx.new_page();page.goto('http://127.0.0.1:8765/owner.html');expect(page.locator('.content-title')).to_be_visible()
+           if role=='admin':
+            page.locator('[data-section=settings]').click();expect(page.locator('#main-content')).to_contain_text('管理者権限を持つスタッフID');assert page.locator('#facility-settings-r1b').count()==0
+           else: assert page.locator('[data-section=settings]').count()==0
+           print('PASS: non-editable',role,mode);ctx.close()
+          browser.close()
+        finally:
+         server.terminate();server.wait(timeout=10)
+        DPRO_QA
+    - name: Commit only after passing QA
+      run: |
+        git add -- shuttle.js
+        git config user.name 'github-actions[bot]'
+        git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+        git diff --cached --quiet && exit 0
+        git commit -m 'SHUTTLE R1B: facility settings UI'
+        git fetch origin main
+        git diff --quiet HEAD^ origin/main -- shuttle.js || { echo 'STOP: concurrent change shuttle.js'; exit 1; }
+        git rebase origin/main
+        git push origin HEAD:main
