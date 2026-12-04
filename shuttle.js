@@ -73,6 +73,9 @@
       icon: "▤",
       description: "欠席・時間・乗降場所などの変更依頼を確認します"
     },
+    settings: {
+      label: "事業所設定", shortLabel: "設定", icon: "⚙", description: "管理者専用の事業所情報・送迎運用設定"
+    },
     system: {
       label: "システム確認",
       shortLabel: "確認",
@@ -243,6 +246,7 @@
     state.role = null;
     state.loginMode = null;
     state.facility = null;
+    state.activeSection = "today";
     state.data = {
       dashboard: null,
       riders: [],
@@ -964,7 +968,7 @@
             </div>
           </div>
           <nav class="sidebar-nav">
-            ${["today", "riders", "families", "schedules", "resources", "changes", "system"]
+            ${["today", "riders", "families", "schedules", "resources", "changes", ...(state.role === "admin" ? ["settings"] : []), "system"]
               .map((key) => navigationButton(key))
               .join("")}
           </nav>
@@ -1168,6 +1172,8 @@
       } else if (state.activeSection === "changes") {
         await Promise.all([loadChanges(), loadRiders("")]);
         renderChanges();
+      } else if (state.activeSection === "settings") {
+        await loadFacilitySettingsR1B();
       } else if (state.activeSection === "system") {
         renderSystem();
       }
@@ -2902,6 +2908,86 @@
   function isFiveMinuteStep(value) {
     const match = String(value).match(/^(\d{2}):(\d{2})$/);
     return Boolean(match && Number(match[2]) % 5 === 0);
+  }
+
+  // R1B: named admin staff only. Server revalidates the role and tenant.
+  const settingsTextFieldsR1B = ["facilityName", "phone", "address", "businessStartTime", "businessEndTime", "changeDeadlineTime"];
+  const settingsBoolFieldsR1B = ["sameDayChangeAllowed", "notifyPreviousDay", "notifyDeparture", "notifyBoarding", "notifyArrival"];
+  function canEditFacilitySettingsR1B() {
+    return !mockMode && state.role === "admin" && state.loginMode === "staff";
+  }
+  function verifySettingsR1B(s) {
+    if (!s || s.scheduleStepMinutes !== 5 || [...settingsTextFieldsR1B, "facilityRevision", "settingsRevision"].some(k => typeof s[k] !== "string") || settingsBoolFieldsR1B.some(k => typeof s[k] !== "boolean")) throw new Error("事業所設定の取得結果を確認できませんでした。");
+    return s;
+  }
+  async function loadFacilitySettingsR1B() {
+    state.data.facilitySettingsR1B = null;
+    if (!canEditFacilitySettingsR1B()) { renderFacilitySettingsR1B(); return; }
+    const token = state.token;
+    const result = await api("/v1/facility/settings");
+    if (state.token !== token || state.activeSection !== "settings") return;
+    state.data.facilitySettingsR1B = verifySettingsR1B(result.settings);
+    renderFacilitySettingsR1B();
+  }
+  function renderFacilitySettingsR1B() {
+    const content = document.getElementById("main-content");
+    if (!content) return;
+    const back = '<button type="button" class="button button-secondary" data-section="today">← 当日運行へ戻る</button>';
+    if (!canEditFacilitySettingsR1B()) {
+      content.innerHTML = `<section class="panel"><div class="panel-body"><h2>事業所設定</h2><p>${mockMode ? "旧プレビューでは設定編集を行いません。公開模擬DEMOでお試しください。" : "事業所設定を編集するには、管理者権限を持つスタッフIDでログインしてください。管理コードだけでは編集できません。"}</p>${mockMode ? '<a class="button" href="shuttle-owner-demo.html?role=owner&amp;section=settings">事業所設定DEMOを開く</a>' : ''}${back}</div></section>`;
+      return;
+    }
+    const s = state.data.facilitySettingsR1B;
+    if (!s) { renderSectionError(new Error("設定を再取得してください。")); return; }
+    const check = (k, label) => `<div class="field"><label><input type="checkbox" name="${k}" ${s[k] ? 'checked' : ''}> ${label}</label></div>`;
+    content.innerHTML = `<section class="content-header"><div><h2 class="content-title">事業所設定</h2><p class="content-description">管理者専用・既存の送迎予定を保護して保存します。</p></div>${back}</section>
+      <form id="facility-settings-r1b">
+        <section class="panel"><header class="panel-header"><h2 class="panel-title">基本情報</h2></header><div class="panel-body form-grid">
+          ${textField("facilityName", "事業所名", {required:true,maxlength:100,value:s.facilityName})}
+          ${textField("phone", "電話番号", {type:"tel",maxlength:40,value:s.phone})}
+          ${textField("address", "所在地", {maxlength:300,value:s.address})}
+          <div class="field"><label>事業所コード（変更不可）</label><p>${escapeHtml(state.facility?.facilityCode || "―")}</p></div>
+        </div></section>
+        <section class="panel"><header class="panel-header"><h2 class="panel-title">送迎運用設定</h2></header><div class="panel-body form-grid">
+          ${timeField("businessStartTime","運行開始時刻",s.businessStartTime)}
+          ${timeField("businessEndTime","運行終了時刻",s.businessEndTime)}
+          ${timeField("changeDeadlineTime","変更受付締切",s.changeDeadlineTime)}
+          ${check("sameDayChangeAllowed","当日の変更受付を許可")}
+          <p>送迎時刻は5分固定です。変更受付の実運用制御は契約時の検証対象です。</p>
+        </div></section>
+        <section class="panel"><header class="panel-header"><h2 class="panel-title">通知設定</h2></header><div class="panel-body form-grid">
+          ${check("notifyPreviousDay","前日案内")}${check("notifyDeparture","出発通知")}${check("notifyBoarding","乗車通知")}${check("notifyArrival","到着通知")}
+          <p>設定値のみ保存します。ここからLINE通知は送信しません。</p>
+        </div></section>
+        <div class="action-row"><button type="submit" class="button">設定を保存</button><button type="button" class="button button-secondary" data-action="refresh">取消・再取得</button></div>
+      </form>`;
+    document.getElementById("facility-settings-r1b").addEventListener("submit", saveFacilitySettingsR1B);
+  }
+  async function saveFacilitySettingsR1B(event) {
+    event.preventDefault();
+    const form = event.currentTarget, s = state.data.facilitySettingsR1B;
+    if (!canEditFacilitySettingsR1B() || !s || state.activeSection !== "settings" || form.dataset.saving === "1" || !form.reportValidity()) return;
+    const data = new FormData(form);
+    const body = Object.fromEntries(settingsTextFieldsR1B.map(k => [k,String(data.get(k) || "").trim()]));
+    for (const k of settingsBoolFieldsR1B) body[k] = data.has(k);
+    body.facilityRevision = s.facilityRevision; body.settingsRevision = s.settingsRevision;
+    if (!body.facilityName || (body.phone && !isValidPhone(body.phone)) || [body.businessStartTime,body.businessEndTime,body.changeDeadlineTime].some(t => !isFiveMinuteStep(t)) || body.businessStartTime >= body.businessEndTime) { showToast("事業所情報と5分単位の運行時刻を確認してください。", "error"); return; }
+    const token = state.token, submit = form.querySelector('[type="submit"]');
+    form.dataset.saving = "1"; setBusy(submit,true,"保存中…");
+    for (const button of form.querySelectorAll('button[type="button"]')) button.disabled = true;
+    try {
+      const saved = await api("/v1/facility/settings",{method:"PATCH",body,idempotent:false});
+      if (saved.saved !== true || saved.lineSent !== false) throw new Error("保存結果を確認できません。再取得してください。");
+      verifySettingsR1B(saved.settings);
+      const readback = await api("/v1/facility/settings");
+      const current = verifySettingsR1B(readback.settings);
+      if (state.token !== token) return;
+      if ([...settingsTextFieldsR1B,...settingsBoolFieldsR1B].some(k => current[k] !== saved.settings[k])) throw new Error("保存後の値が変更されています。再取得してください。");
+      state.facility = {...state.facility,facilityName:current.facilityName}; saveSession();
+      if (state.activeSection === "settings") { state.data.facilitySettingsR1B = current; renderShell(); renderFacilitySettingsR1B(); }
+      showToast("事業所設定を保存し、再取得で確認しました。LINE送信なし。");
+    } catch(error) { if(state.token === token) showToast(friendlyError(error),"error"); }
+    finally { form.dataset.saving = "0"; setBusy(submit,false); for (const button of form.querySelectorAll('button[type="button"]')) button.disabled = false; }
   }
 
   function initialize() {
