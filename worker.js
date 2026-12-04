@@ -1,34 +1,29 @@
-/*
- * DPRO 福祉施設送迎 LINE
- * Cloudflare Worker API
- *
- * STEP: SHUTTLE-8
- * Version: SHUTTLE-8-WORKER-20260729
- *
- * 公開ファイルへ秘密情報を記載しないこと。
- * SUPABASE_SECRET_KEY（推奨）または旧SUPABASE_SERVICE_ROLE_KEY、
- * SESSION_SECRET、管理コードはCloudflare WorkersのSecretsとする。
- */
+var __defProp = Object.defineProperty;
+var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
-const SERVICE_NAME = "DPRO Welfare Shuttle API";
-const WORKER_VERSION = "SHUTTLE-R2-WORKER-20260825";
-const DATABASE_VERSION = "SHUTTLE-R2-DB-20260825";
-const DEMO_PREPARE_VERSION = "SHUTTLE-7-DEMO-20260728";
-const DEMO_STAFF_PIN = "5678";
-const DEMO_GUARDIAN_CODE = "DEMO-G01";
-const DEMO_GUARDIAN_PIN = "0301";
-const PIN_PBKDF2_ITERATIONS = 100000;
-const TOKEN_ISSUER = "dpro-welfare-shuttle";
-const TOKEN_AUDIENCE = "dpro-welfare-shuttle-api";
-const MAX_JSON_BYTES = 64 * 1024;
-const DEFAULT_TOKEN_TTL_SECONDS = 900;
-const MIN_TOKEN_TTL_SECONDS = 300;
-const MAX_TOKEN_TTL_SECONDS = 1800;
-const UPSTREAM_TIMEOUT_MS = 8000;
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
-
-class AppError extends Error {
+// worker.js
+var SERVICE_NAME = "DPRO Welfare Shuttle API";
+var WORKER_VERSION = "SHUTTLE-R1B-SETTINGS-PRELOCK-20261204";
+const CONTRACT_PRELOCK = true;
+var DATABASE_VERSION = "SHUTTLE-R2-DB-20260825";
+var DEMO_PREPARE_VERSION = "SHUTTLE-7-DEMO-20260728";
+var DEMO_STAFF_PIN = "5678";
+var DEMO_GUARDIAN_CODE = "DEMO-G01";
+var DEMO_GUARDIAN_PIN = "0301";
+var PIN_PBKDF2_ITERATIONS = 1e5;
+var TOKEN_ISSUER = "dpro-welfare-shuttle";
+var TOKEN_AUDIENCE = "dpro-welfare-shuttle-api";
+var MAX_JSON_BYTES = 64 * 1024;
+var DEFAULT_TOKEN_TTL_SECONDS = 900;
+var MIN_TOKEN_TTL_SECONDS = 300;
+var MAX_TOKEN_TTL_SECONDS = 1800;
+var UPSTREAM_TIMEOUT_MS = 8e3;
+var encoder = new TextEncoder();
+var decoder = new TextDecoder();
+var AppError = class extends Error {
+  static {
+    __name(this, "AppError");
+  }
   constructor(status, code, message, internalMessage = "") {
     super(message);
     this.name = "AppError";
@@ -36,49 +31,48 @@ class AppError extends Error {
     this.code = code;
     this.internalMessage = internalMessage;
   }
-}
-
-export default {
+};
+var worker_default = {
   async fetch(request, env) {
     const requestId = request.headers.get("cf-ray") || crypto.randomUUID();
     const origin = request.headers.get("origin");
     let corsOrigin = null;
-
     try {
       corsOrigin = resolveCorsOrigin(origin, env.ALLOWED_ORIGINS);
-
       if (request.method === "OPTIONS") {
         if (!origin) {
           throw new AppError(
             400,
             "ORIGIN_REQUIRED",
-            "ブラウザの接続元を確認できません。"
+            "\u30D6\u30E9\u30A6\u30B6\u306E\u63A5\u7D9A\u5143\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3002"
           );
         }
         if (!corsOrigin) {
           throw new AppError(
             403,
             "ORIGIN_NOT_ALLOWED",
-            "この画面からAPIを利用することはできません。"
+            "\u3053\u306E\u753B\u9762\u304B\u3089API\u3092\u5229\u7528\u3059\u308B\u3053\u3068\u306F\u3067\u304D\u307E\u305B\u3093\u3002"
           );
         }
         return new Response(null, {
           status: 204,
-          headers: responseHeaders(corsOrigin, requestId, true),
+          headers: responseHeaders(corsOrigin, requestId, true)
         });
       }
-
       if (origin && !corsOrigin) {
         throw new AppError(
           403,
           "ORIGIN_NOT_ALLOWED",
-          "この画面からAPIを利用することはできません。"
+          "\u3053\u306E\u753B\u9762\u304B\u3089API\u3092\u5229\u7528\u3059\u308B\u3053\u3068\u306F\u3067\u304D\u307E\u305B\u3093\u3002"
         );
       }
-
       const url = new URL(request.url);
       const route = `${request.method.toUpperCase()} ${normalizePath(url.pathname)}`;
-
+      // Contract preparation: public mock demo is separate from this API.
+      // Do not unlock without a new reviewed release and isolated real-API QA.
+      if (CONTRACT_PRELOCK && route !== "GET /health" && route !== "GET /v1/system/version") {
+        throw new AppError(423, "CONTRACT_PRELOCK", "契約前安全ロック中です。公開模擬DEMOをご利用ください。");
+      }
       switch (route) {
         case "GET /health":
           return successResponse(
@@ -86,27 +80,35 @@ export default {
               service: SERVICE_NAME,
               version: WORKER_VERSION,
               status: "healthy",
+              contractPrelock: CONTRACT_PRELOCK,
+              productionGuard: env.PRODUCTION_GUARD === "enabled",
+              environment: ["demo", "production"].includes(env.APP_ENVIRONMENT) ? env.APP_ENVIRONMENT : "unconfigured",
+              rateLimitConfigured: typeof env.RATE_LIMITER?.limit === "function",
+              databaseStatus: "not_checked",
+              businessApiEnabled: !CONTRACT_PRELOCK,
+              facilitySettingsApiPrepared: true,
               timezone: "Asia/Tokyo",
-              checkedAt: new Date().toISOString(),
+              checkedAt: (/* @__PURE__ */ new Date()).toISOString()
             },
             200,
             corsOrigin,
             requestId
           );
-
         case "GET /v1/system/version":
           return successResponse(
             {
               service: SERVICE_NAME,
               workerVersion: WORKER_VERSION,
               requiredDatabaseVersion: DATABASE_VERSION,
-              apiStage: "SHUTTLE-R2",
+              contractPrelock: CONTRACT_PRELOCK,
+              businessApiEnabled: !CONTRACT_PRELOCK,
+              facilitySettingsApiPrepared: true,
+              apiStage: "SHUTTLE-R1B-SETTINGS-PRELOCK"
             },
             200,
             corsOrigin,
             requestId
           );
-
         case "POST /v1/auth/admin":
           await enforceRateLimit(request, env, "admin-login");
           return await handleAdminLogin(
@@ -115,7 +117,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/auth/staff":
           await enforceRateLimit(request, env, "staff-login");
           return await handleStaffLogin(
@@ -124,7 +125,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/auth/member":
           await enforceRateLimit(request, env, "member-login");
           return await handleMemberLogin(
@@ -133,7 +133,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/auth/member/demo":
           await enforceRateLimit(request, env, "member-demo-login");
           return await handleDemoMemberLogin(
@@ -142,7 +141,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/member/link/request":
           await enforceRateLimit(request, env, "member-link-request");
           return await handleMemberLinkRequest(
@@ -151,7 +149,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "GET /v1/member/home":
           return await handleMemberHome(
             request,
@@ -159,7 +156,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/auth/logout":
           return await handleLogout(
             request,
@@ -167,7 +163,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/system/check":
           return await handleSystemCheck(
             request,
@@ -175,7 +170,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/demo/prepare":
           return await handleDemoPrepare(
             request,
@@ -183,7 +177,9 @@ export default {
             corsOrigin,
             requestId
           );
-
+        case "GET /v1/facility/settings":
+        case "PATCH /v1/facility/settings":
+          return await handleFacilitySettingsR1B(request,env,corsOrigin,requestId);
         case "GET /v1/staff":
           return await handleStaffList(
             request,
@@ -191,7 +187,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/staff":
           return await handleStaffCreate(
             request,
@@ -199,7 +194,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "GET /v1/vehicles":
           return await handleVehicleList(
             request,
@@ -207,7 +201,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/vehicles":
           return await handleVehicleCreate(
             request,
@@ -215,7 +208,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "GET /v1/riders":
           return await handleRiderList(
             request,
@@ -223,7 +215,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/riders":
           return await handleRiderCreate(
             request,
@@ -231,7 +222,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "GET /v1/guardians":
           return await handleGuardianList(
             request,
@@ -239,7 +229,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/guardians":
           return await handleGuardianCreate(
             request,
@@ -247,7 +236,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/guardian-rider-links":
           return await handleGuardianRiderLinkCreate(
             request,
@@ -255,7 +243,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "GET /v1/guardian-rider-links":
           return await handleGuardianRiderLinkList(
             request,
@@ -263,7 +250,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "GET /v1/locations":
           return await handleLocationList(
             request,
@@ -271,7 +257,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/locations":
           return await handleLocationCreate(
             request,
@@ -279,7 +264,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "GET /v1/regular-schedules":
           return await handleRegularScheduleList(
             request,
@@ -287,7 +271,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/regular-schedules":
           return await handleRegularScheduleCreate(
             request,
@@ -295,7 +278,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "GET /v1/runs":
           return await handleRunList(
             request,
@@ -303,7 +285,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/runs/generate":
           return await handleRunGenerate(
             request,
@@ -311,7 +292,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "GET /v1/change-requests":
           return await handleChangeRequestList(
             request,
@@ -319,7 +299,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "POST /v1/change-requests":
           return await handleChangeRequestCreate(
             request,
@@ -327,7 +306,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         case "GET /v1/dashboard/today":
           return await handleTodayDashboard(
             request,
@@ -335,7 +313,6 @@ export default {
             corsOrigin,
             requestId
           );
-
         default:
           {
             const dynamicResponse = await handleDynamicRoute(
@@ -359,7 +336,6 @@ export default {
     } catch (error) {
       const appError = normalizeError(error);
       logError(appError, requestId, request);
-
       return errorResponse(
         appError.status,
         appError.code,
@@ -368,72 +344,82 @@ export default {
         requestId
       );
     }
-  },
+  }
 };
 
-async function handleAdminLogin(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+// R1B: existing DB-backed settings. This handler remains behind CONTRACT_PRELOCK.
+async function handleFacilitySettingsR1B(request, env, corsOrigin, requestId) {
+  const session = await requireSession(request, env, ["admin"]);
+  const staffId = requireStaffActor(session);
+  await enforceRateLimit(request, env, "facility-settings", session);
+  const method=request.method.toUpperCase();
+  if (method!=="GET" && method!=="PATCH") throw new AppError(405,"METHOD_NOT_ALLOWED","操作方法が正しくありません。");
+  let patch=null;
+  if (method==="PATCH") {
+    const body=await readJsonObject(request);
+    const strings=["facilityName","phone","address","businessStartTime","businessEndTime","changeDeadlineTime","facilityRevision","settingsRevision"];
+    const bools=["sameDayChangeAllowed","notifyPreviousDay","notifyDeparture","notifyBoarding","notifyArrival"];
+    const keys=[...strings,...bools];
+    if(Object.keys(body).length!==keys.length || keys.some(k=>!Object.hasOwn(body,k)) || strings.some(k=>typeof body[k]!=="string") || bools.some(k=>typeof body[k]!=="boolean")) throw new AppError(400,"INVALID_FACILITY_SETTINGS","設定項目を確認してください。");
+    const facilityName=body.facilityName.trim(),phone=body.phone.trim(),address=body.address.trim();
+    if(!facilityName || facilityName.length>100 || phone.length>40 || address.length>300 || (phone && !/^0[0-9]{9,10}$/.test(normalizeJapanesePhone(phone)))) throw new AppError(400,"INVALID_FACILITY_DETAILS","事業所名・電話番号・所在地を確認してください。");
+    for(const k of ["businessStartTime","businessEndTime","changeDeadlineTime"]) if(!/^([01][0-9]|2[0-3]):[0-5][05]$/.test(body[k])) throw new AppError(400,"INVALID_TIME_STEP","時刻は5分単位で入力してください。");
+    if(body.businessStartTime>=body.businessEndTime) throw new AppError(400,"INVALID_BUSINESS_HOURS","運行終了時刻は開始時刻より後にしてください。");
+    requireIsoTimestamp(body.facilityRevision,"事業所更新日時"); requireIsoTimestamp(body.settingsRevision,"設定更新日時");
+    patch={...body,facilityName,phone,address};
+  }
+  let result;
+  try {
+    result=await supabaseRpc(env,"shuttle_facility_settings_r1b",{p_facility_id:session.facilityId,p_staff_id:staffId,p_session_id:session.jti,p_environment:env.APP_ENVIRONMENT,p_patch:patch});
+  } catch(e) {
+    if(e.internalMessage==="settings changed") throw new AppError(409,"STALE_SETTINGS","設定が他の画面で更新されました。再取得してください。");
+    if(e.internalMessage==="existing schedules outside business hours") throw new AppError(400,"SETTINGS_SCHEDULE_CONFLICT","既存の送迎予定が運行時間外になります。設定を確認してください。");
+    throw e;
+  }
+  if(!result || typeof result!=="object" || Array.isArray(result) || result.scheduleStepMinutes!==5 || typeof result.facilityRevision!=="string" || typeof result.settingsRevision!=="string") throw new AppError(502,"FACILITY_SETTINGS_INVALID_RESPONSE","設定の取得結果を確認できませんでした。");
+  return successResponse({settings:result, saved:method==="PATCH", lineSent:false},200,corsOrigin,requestId);
+}
+
+async function handleAdminLogin(request, env, corsOrigin, requestId) {
   assertBaseConfiguration(env, { requireSession: true });
   const body = await readJsonObject(request);
   const facilityCode = requireFacilityCode(body.facilityCode);
   const managementCode = requireString(
     body.managementCode,
-    "管理コード",
+    "\u7BA1\u7406\u30B3\u30FC\u30C9",
     4,
     128
   );
   const facility = await findFacilityByCode(env, facilityCode);
   assertFacilityEnvironment(facility, env);
-
-  const expectedCode =
-    facility.environment === "demo"
-      ? env.DEMO_ADMIN_CODE
-      : env.ADMIN_ACCESS_CODE;
-
-  if (
-    typeof expectedCode !== "string" ||
-    expectedCode.length < (
-      facility.environment === "demo" ? 4 : 12
-    ) ||
-    (
-      facility.environment === "production" &&
-      expectedCode === "1234"
-    )
-  ) {
+  const expectedCode = facility.environment === "demo" ? env.DEMO_ADMIN_CODE : env.ADMIN_ACCESS_CODE;
+  if (typeof expectedCode !== "string" || expectedCode.length < (facility.environment === "demo" ? 4 : 12) || facility.environment === "production" && expectedCode === "1234") {
     throw new AppError(
       503,
       "ADMIN_AUTH_NOT_CONFIGURED",
-      "管理者認証の設定が完了していません。管理者へ連絡してください。"
+      "\u7BA1\u7406\u8005\u8A8D\u8A3C\u306E\u8A2D\u5B9A\u304C\u5B8C\u4E86\u3057\u3066\u3044\u307E\u305B\u3093\u3002\u7BA1\u7406\u8005\u3078\u9023\u7D61\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-
   const valid = await constantTimeTextEqual(
     managementCode,
     expectedCode
   );
-
   if (!valid) {
     throw new AppError(
       401,
       "INVALID_CREDENTIALS",
-      "事業所コードまたは管理コードが正しくありません。"
+      "\u4E8B\u696D\u6240\u30B3\u30FC\u30C9\u307E\u305F\u306F\u7BA1\u7406\u30B3\u30FC\u30C9\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002"
     );
   }
-
   const session = {
     subject: `facility:${facility.id}:admin-code`,
     facilityId: facility.id,
     actorType: "staff",
     actorId: null,
     role: "admin",
-    displayName: "管理者",
+    displayName: "\u7BA1\u7406\u8005"
   };
   const token = await issueSessionToken(session, env);
-
   await writeAuditLog(env, {
     facilityId: facility.id,
     actorType: "staff",
@@ -442,43 +428,36 @@ async function handleAdminLogin(
     entityType: "session",
     entityId: null,
     requestId,
-    request,
+    request
   });
-
   return successResponse(
     {
       token,
       expiresIn: getTokenTtlSeconds(env),
       role: "admin",
-      facility: publicFacility(facility),
+      facility: publicFacility(facility)
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleStaffLogin(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleAdminLogin, "handleAdminLogin");
+async function handleStaffLogin(request, env, corsOrigin, requestId) {
   assertBaseConfiguration(env, { requireSession: true });
   const body = await readJsonObject(request);
   const facilityCode = requireFacilityCode(body.facilityCode);
-  const loginId = requireString(body.loginId, "ログインID", 3, 100);
-  const pin = requireString(body.pin, "暗証番号", 4, 64);
+  const loginId = requireString(body.loginId, "\u30ED\u30B0\u30A4\u30F3ID", 3, 100);
+  const pin = requireString(body.pin, "\u6697\u8A3C\u756A\u53F7", 4, 64);
   if (!/^[A-Za-z0-9._@-]{3,100}$/.test(loginId)) {
     throw new AppError(
       400,
       "INVALID_LOGIN_ID",
-      "ログインIDの形式が正しくありません。"
+      "\u30ED\u30B0\u30A4\u30F3ID\u306E\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002"
     );
   }
   const facility = await findFacilityByCode(env, facilityCode);
   assertFacilityEnvironment(facility, env);
-
   const params = new URLSearchParams();
   params.set(
     "select",
@@ -488,35 +467,28 @@ async function handleStaffLogin(
   params.set("login_id", `eq.${loginId}`);
   params.set("is_active", "eq.true");
   params.set("limit", "1");
-
   const staffRows = await supabaseRequest(
     env,
     `shuttle_staff?${params.toString()}`
   );
   const staff = Array.isArray(staffRows) ? staffRows[0] : null;
-  const valid =
-    staff &&
-    typeof staff.pin_hash === "string" &&
-    await verifyPbkdf2Pin(pin, staff.pin_hash, env.SESSION_SECRET);
-
+  const valid = staff && typeof staff.pin_hash === "string" && await verifyPbkdf2Pin(pin, staff.pin_hash, env.SESSION_SECRET);
   if (!valid) {
     throw new AppError(
       401,
       "INVALID_CREDENTIALS",
-      "事業所コード、ログインID、暗証番号を確認してください。"
+      "\u4E8B\u696D\u6240\u30B3\u30FC\u30C9\u3001\u30ED\u30B0\u30A4\u30F3ID\u3001\u6697\u8A3C\u756A\u53F7\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-
   const session = {
     subject: `staff:${staff.id}`,
     facilityId: facility.id,
     actorType: "staff",
     actorId: staff.id,
     role: staff.staff_role,
-    displayName: staff.full_name,
+    displayName: staff.full_name
   };
   const token = await issueSessionToken(session, env);
-
   const updateParams = new URLSearchParams();
   updateParams.set("id", `eq.${staff.id}`);
   updateParams.set("facility_id", `eq.${facility.id}`);
@@ -525,11 +497,10 @@ async function handleStaffLogin(
     `shuttle_staff?${updateParams.toString()}`,
     {
       method: "PATCH",
-      body: { last_login_at: new Date().toISOString() },
-      prefer: "return=minimal",
+      body: { last_login_at: (/* @__PURE__ */ new Date()).toISOString() },
+      prefer: "return=minimal"
     }
   );
-
   await writeAuditLog(env, {
     facilityId: facility.id,
     actorType: "staff",
@@ -538,9 +509,8 @@ async function handleStaffLogin(
     entityType: "session",
     entityId: null,
     requestId,
-    request,
+    request
   });
-
   return successResponse(
     {
       token,
@@ -549,30 +519,24 @@ async function handleStaffLogin(
       staff: {
         id: staff.id,
         staffCode: staff.staff_code,
-        fullName: staff.full_name,
+        fullName: staff.full_name
       },
-      facility: publicFacility(facility),
+      facility: publicFacility(facility)
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleMemberLogin(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleStaffLogin, "handleStaffLogin");
+async function handleMemberLogin(request, env, corsOrigin, requestId) {
   assertBaseConfiguration(env, { requireSession: true });
   const channelId = requireLineChannelId(env);
-
   const body = await readJsonObject(request);
   const facilityCode = requireFacilityCode(body.facilityCode);
   const idToken = requireString(
     body.idToken,
-    "LINE IDトークン",
+    "LINE ID\u30C8\u30FC\u30AF\u30F3",
     20,
     8192
   );
@@ -584,7 +548,6 @@ async function handleMemberLogin(
     nonce,
     channelId
   );
-
   const params = new URLSearchParams();
   params.set(
     "select",
@@ -595,33 +558,27 @@ async function handleMemberLogin(
   params.set("link_status", "eq.approved");
   params.set("is_active", "eq.true");
   params.set("limit", "1");
-
   const guardianRows = await supabaseRequest(
     env,
     `shuttle_guardians?${params.toString()}`
   );
-  const guardian = Array.isArray(guardianRows)
-    ? guardianRows[0]
-    : null;
-
+  const guardian = Array.isArray(guardianRows) ? guardianRows[0] : null;
   if (!guardian) {
     throw new AppError(
       403,
       "MEMBER_LINK_NOT_APPROVED",
-      "このLINEアカウントは事業所での連携承認が完了していません。"
+      "\u3053\u306ELINE\u30A2\u30AB\u30A6\u30F3\u30C8\u306F\u4E8B\u696D\u6240\u3067\u306E\u9023\u643A\u627F\u8A8D\u304C\u5B8C\u4E86\u3057\u3066\u3044\u307E\u305B\u3093\u3002"
     );
   }
-
   const session = {
     subject: `guardian:${guardian.id}`,
     facilityId: facility.id,
     actorType: "guardian",
     actorId: guardian.id,
     role: "guardian",
-    displayName: guardian.full_name,
+    displayName: guardian.full_name
   };
   const token = await issueSessionToken(session, env);
-
   await writeAuditLog(env, {
     facilityId: facility.id,
     actorType: "guardian",
@@ -630,9 +587,8 @@ async function handleMemberLogin(
     entityType: "session",
     entityId: null,
     requestId,
-    request,
+    request
   });
-
   return successResponse(
     {
       token,
@@ -641,63 +597,49 @@ async function handleMemberLogin(
       member: {
         id: guardian.id,
         guardianCode: guardian.guardian_code,
-        fullName: guardian.full_name,
+        fullName: guardian.full_name
       },
-      facility: publicFacility(facility),
+      facility: publicFacility(facility)
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
+__name(handleMemberLogin, "handleMemberLogin");
 function requireLineChannelId(env) {
-  if (
-    typeof env.LINE_CHANNEL_ID !== "string" ||
-    !/^[0-9]{5,20}$/.test(env.LINE_CHANNEL_ID)
-  ) {
+  if (typeof env.LINE_CHANNEL_ID !== "string" || !/^[0-9]{5,20}$/.test(env.LINE_CHANNEL_ID)) {
     throw new AppError(
       503,
       "LINE_AUTH_NOT_CONFIGURED",
-      "LINE連携の設定が完了していません。管理者へ連絡してください。"
+      "LINE\u9023\u643A\u306E\u8A2D\u5B9A\u304C\u5B8C\u4E86\u3057\u3066\u3044\u307E\u305B\u3093\u3002\u7BA1\u7406\u8005\u3078\u9023\u7D61\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
   return env.LINE_CHANNEL_ID;
 }
-
-async function handleDemoMemberLogin(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(requireLineChannelId, "requireLineChannelId");
+async function handleDemoMemberLogin(request, env, corsOrigin, requestId) {
   assertBaseConfiguration(env, { requireSession: true });
   const body = await readJsonObject(request);
   const facilityCode = requireFacilityCode(body.facilityCode);
-  const guardianCode = requireCode(body.guardianCode, "家族番号");
-  const pin = requireString(body.pin, "デモ暗証番号", 4, 4);
+  const guardianCode = requireCode(body.guardianCode, "\u5BB6\u65CF\u756A\u53F7");
+  const pin = requireString(body.pin, "\u30C7\u30E2\u6697\u8A3C\u756A\u53F7", 4, 4);
   if (!/^[0-9]{4}$/.test(pin)) {
     throw new AppError(
       400,
       "INVALID_DEMO_MEMBER_PIN",
-      "デモ暗証番号は4桁の半角数字で入力してください。"
+      "\u30C7\u30E2\u6697\u8A3C\u756A\u53F7\u306F4\u6841\u306E\u534A\u89D2\u6570\u5B57\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-
   const facility = await findFacilityByCode(env, facilityCode);
   assertFacilityEnvironment(facility, env);
-  if (
-    env.APP_ENVIRONMENT !== "demo" ||
-    facility.environment !== "demo" ||
-    env.PRODUCTION_GUARD !== "enabled"
-  ) {
+  if (env.APP_ENVIRONMENT !== "demo" || facility.environment !== "demo" || env.PRODUCTION_GUARD !== "enabled") {
     throw new AppError(
       403,
       "DEMO_MEMBER_LOGIN_FORBIDDEN",
-      "本番環境ではデモ家族ログインを利用できません。"
+      "\u672C\u756A\u74B0\u5883\u3067\u306F\u30C7\u30E2\u5BB6\u65CF\u30ED\u30B0\u30A4\u30F3\u3092\u5229\u7528\u3067\u304D\u307E\u305B\u3093\u3002"
     );
   }
-
   const params = new URLSearchParams();
   params.set(
     "select",
@@ -712,24 +654,16 @@ async function handleDemoMemberLogin(
     env,
     `shuttle_guardians?${params.toString()}`
   );
-  const guardian = Array.isArray(guardianRows)
-    ? guardianRows[0]
-    : null;
+  const guardian = Array.isArray(guardianRows) ? guardianRows[0] : null;
   const expectedPin = String(guardian?.phone_normalized || "").slice(-4);
-  const valid =
-    guardian &&
-    guardian.guardian_code === DEMO_GUARDIAN_CODE &&
-    expectedPin === DEMO_GUARDIAN_PIN &&
-    await constantTimeTextEqual(pin, expectedPin);
-
+  const valid = guardian && guardian.guardian_code === DEMO_GUARDIAN_CODE && expectedPin === DEMO_GUARDIAN_PIN && await constantTimeTextEqual(pin, expectedPin);
   if (!valid) {
     throw new AppError(
       401,
       "INVALID_DEMO_MEMBER_CREDENTIALS",
-      "家族番号またはデモ暗証番号が正しくありません。"
+      "\u5BB6\u65CF\u756A\u53F7\u307E\u305F\u306F\u30C7\u30E2\u6697\u8A3C\u756A\u53F7\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002"
     );
   }
-
   const token = await issueSessionToken(
     {
       subject: `guardian:${guardian.id}`,
@@ -737,11 +671,10 @@ async function handleDemoMemberLogin(
       actorType: "guardian",
       actorId: guardian.id,
       role: "guardian",
-      displayName: guardian.full_name,
+      displayName: guardian.full_name
     },
     env
   );
-
   await writeAuditLog(env, {
     facilityId: facility.id,
     actorType: "guardian",
@@ -750,9 +683,8 @@ async function handleDemoMemberLogin(
     entityType: "session",
     entityId: null,
     requestId,
-    request,
+    request
   });
-
   return successResponse(
     {
       token,
@@ -762,31 +694,26 @@ async function handleDemoMemberLogin(
       member: {
         id: guardian.id,
         guardianCode: guardian.guardian_code,
-        fullName: guardian.full_name,
+        fullName: guardian.full_name
       },
-      facility: publicFacility(facility),
+      facility: publicFacility(facility)
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleMemberLinkRequest(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleDemoMemberLogin, "handleDemoMemberLogin");
+async function handleMemberLinkRequest(request, env, corsOrigin, requestId) {
   assertBaseConfiguration(env, { requireSession: true });
   const channelId = requireLineChannelId(env);
   const body = await readJsonObject(request);
   const facilityCode = requireFacilityCode(body.facilityCode);
-  const guardianCode = requireCode(body.guardianCode, "家族番号");
-  const phone = requirePhone(body.phone, "登録電話番号");
+  const guardianCode = requireCode(body.guardianCode, "\u5BB6\u65CF\u756A\u53F7");
+  const phone = requirePhone(body.phone, "\u767B\u9332\u96FB\u8A71\u756A\u53F7");
   const idToken = requireString(
     body.idToken,
-    "LINE IDトークン",
+    "LINE ID\u30C8\u30FC\u30AF\u30F3",
     20,
     8192
   );
@@ -798,7 +725,6 @@ async function handleMemberLinkRequest(
     nonce,
     channelId
   );
-
   const params = new URLSearchParams();
   params.set(
     "select",
@@ -817,39 +743,31 @@ async function handleMemberLinkRequest(
     `shuttle_guardians?${params.toString()}`
   );
   const guardian = Array.isArray(rows) ? rows[0] : null;
-
   if (!guardian) {
     throw new AppError(
       403,
       "MEMBER_IDENTITY_NOT_MATCHED",
-      "家族番号と登録電話番号を確認できませんでした。事業所へお問い合わせください。"
+      "\u5BB6\u65CF\u756A\u53F7\u3068\u767B\u9332\u96FB\u8A71\u756A\u53F7\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u4E8B\u696D\u6240\u3078\u304A\u554F\u3044\u5408\u308F\u305B\u304F\u3060\u3055\u3044\u3002"
     );
   }
-  if (
-    guardian.line_user_id &&
-    guardian.line_user_id !== lineClaims.sub
-  ) {
+  if (guardian.line_user_id && guardian.line_user_id !== lineClaims.sub) {
     throw new AppError(
       409,
       "MEMBER_ALREADY_LINKED",
-      "別のLINEアカウントが連携済みです。事業所へ連携解除を依頼してください。"
+      "\u5225\u306ELINE\u30A2\u30AB\u30A6\u30F3\u30C8\u304C\u9023\u643A\u6E08\u307F\u3067\u3059\u3002\u4E8B\u696D\u6240\u3078\u9023\u643A\u89E3\u9664\u3092\u4F9D\u983C\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-  if (
-    guardian.line_user_id === lineClaims.sub &&
-    guardian.link_status === "approved"
-  ) {
+  if (guardian.line_user_id === lineClaims.sub && guardian.link_status === "approved") {
     return successResponse(
       {
         linkStatus: "approved",
-        message: "LINE連携は承認済みです。もう一度ログインしてください。",
+        message: "LINE\u9023\u643A\u306F\u627F\u8A8D\u6E08\u307F\u3067\u3059\u3002\u3082\u3046\u4E00\u5EA6\u30ED\u30B0\u30A4\u30F3\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
       },
       200,
       corsOrigin,
       requestId
     );
   }
-
   const duplicateParams = new URLSearchParams();
   duplicateParams.set("select", "id");
   duplicateParams.set("facility_id", `eq.${facility.id}`);
@@ -864,10 +782,9 @@ async function handleMemberLinkRequest(
     throw new AppError(
       409,
       "LINE_ACCOUNT_ALREADY_USED",
-      "このLINEアカウントは別の家族情報と連携済みです。事業所へお問い合わせください。"
+      "\u3053\u306ELINE\u30A2\u30AB\u30A6\u30F3\u30C8\u306F\u5225\u306E\u5BB6\u65CF\u60C5\u5831\u3068\u9023\u643A\u6E08\u307F\u3067\u3059\u3002\u4E8B\u696D\u6240\u3078\u304A\u554F\u3044\u5408\u308F\u305B\u304F\u3060\u3055\u3044\u3002"
     );
   }
-
   const updateParams = new URLSearchParams();
   updateParams.set("id", `eq.${guardian.id}`);
   updateParams.set("facility_id", `eq.${facility.id}`);
@@ -879,16 +796,15 @@ async function handleMemberLinkRequest(
       method: "PATCH",
       body: {
         line_user_id: lineClaims.sub,
-        link_status: "pending",
+        link_status: "pending"
       },
-      prefer: "return=representation",
+      prefer: "return=representation"
     }
   );
   const updated = Array.isArray(updatedRows) ? updatedRows[0] : null;
   if (!updated) {
     throw staleUpdateError();
   }
-
   await writeAuditLog(env, {
     facilityId: facility.id,
     actorType: "guardian",
@@ -897,36 +813,29 @@ async function handleMemberLinkRequest(
     entityType: "guardian",
     entityId: guardian.id,
     requestId,
-    request,
+    request
   });
-
   return successResponse(
     {
       linkStatus: "pending",
-      message: "LINE連携を申請しました。事業所の承認後に利用できます。",
+      message: "LINE\u9023\u643A\u3092\u7533\u8ACB\u3057\u307E\u3057\u305F\u3002\u4E8B\u696D\u6240\u306E\u627F\u8A8D\u5F8C\u306B\u5229\u7528\u3067\u304D\u307E\u3059\u3002"
     },
     202,
     corsOrigin,
     requestId
   );
 }
-
-async function handleMemberHome(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleMemberLinkRequest, "handleMemberLinkRequest");
+async function handleMemberHome(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, ["guardian"]);
   await enforceRateLimit(request, env, "member-home", session);
   const url = new URL(request.url);
   const serviceDate = requireDate(
-    url.searchParams.get("serviceDate") || jstDateString(new Date()),
-    "送迎日"
+    url.searchParams.get("serviceDate") || jstDateString(/* @__PURE__ */ new Date()),
+    "\u9001\u8FCE\u65E5"
   );
   const facility = await findFacilityById(env, session.facilityId);
   assertFacilityEnvironment(facility, env);
-
   const guardianParams = new URLSearchParams();
   guardianParams.set(
     "select",
@@ -941,17 +850,14 @@ async function handleMemberHome(
     env,
     `shuttle_guardians?${guardianParams.toString()}`
   );
-  const guardian = Array.isArray(guardianRows)
-    ? guardianRows[0]
-    : null;
+  const guardian = Array.isArray(guardianRows) ? guardianRows[0] : null;
   if (!guardian) {
     throw new AppError(
       403,
       "MEMBER_LINK_NOT_APPROVED",
-      "LINE連携の承認状態を確認できません。事業所へお問い合わせください。"
+      "LINE\u9023\u643A\u306E\u627F\u8A8D\u72B6\u614B\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3002\u4E8B\u696D\u6240\u3078\u304A\u554F\u3044\u5408\u308F\u305B\u304F\u3060\u3055\u3044\u3002"
     );
   }
-
   const linkParams = new URLSearchParams();
   linkParams.set(
     "select",
@@ -975,14 +881,13 @@ async function handleMemberHome(
         riders: [],
         schedules: [],
         stops: [],
-        changeRequests: [],
+        changeRequests: []
       },
       200,
       corsOrigin,
       requestId
     );
   }
-
   const riders = await fetchRowsByIds(
     env,
     "shuttle_riders",
@@ -990,26 +895,19 @@ async function handleMemberHome(
     riderIds,
     "id,rider_code,full_name,is_active"
   );
-  const allowedRiderIds = riders
-    .filter((row) => row.is_active)
-    .map((row) => row.id);
-  const viewableRiderIds = links
-    .filter(
-      (row) =>
-        row.can_view_schedule &&
-        allowedRiderIds.includes(row.rider_id)
-    )
-    .map((row) => row.rider_id);
+  const allowedRiderIds = riders.filter((row) => row.is_active).map((row) => row.id);
+  const viewableRiderIds = links.filter(
+    (row) => row.can_view_schedule && allowedRiderIds.includes(row.rider_id)
+  ).map((row) => row.rider_id);
   const riderById = new Map(riders.map((row) => [row.id, row]));
   const linkByRiderId = new Map(
     links.map((row) => [row.rider_id, row])
   );
-
   let schedules = [];
   if (viewableRiderIds.length > 0) {
-    const dayOfWeek = new Date(
+    const dayOfWeek = (/* @__PURE__ */ new Date(
       `${serviceDate}T12:00:00+09:00`
-    ).getUTCDay();
+    )).getUTCDay();
     const scheduleParams = new URLSearchParams();
     scheduleParams.set(
       "select",
@@ -1034,14 +932,13 @@ async function handleMemberHome(
     );
     schedules = Array.isArray(scheduleRows) ? scheduleRows : [];
   }
-
   const locationIds = [
     ...new Set(
       schedules.flatMap((row) => [
         row.pickup_location_id,
-        row.dropoff_location_id,
+        row.dropoff_location_id
       ])
-    ),
+    )
   ].filter(Boolean);
   const locations = await fetchRowsByIds(
     env,
@@ -1053,13 +950,12 @@ async function handleMemberHome(
   const locationById = new Map(
     locations.map((row) => [row.id, row])
   );
-
   let stops = [];
   if (viewableRiderIds.length > 0) {
-    const rangeStart = new Date(
+    const rangeStart = /* @__PURE__ */ new Date(
       `${serviceDate}T00:00:00+09:00`
     );
-    const rangeEnd = new Date(rangeStart.getTime() + 86400000);
+    const rangeEnd = new Date(rangeStart.getTime() + 864e5);
     const stopParams = new URLSearchParams();
     stopParams.set(
       "select",
@@ -1085,7 +981,6 @@ async function handleMemberHome(
     );
     stops = Array.isArray(stopRows) ? stopRows : [];
   }
-
   const runIds = [...new Set(stops.map((row) => row.run_id))];
   const runs = await fetchRowsByIds(
     env,
@@ -1095,7 +990,6 @@ async function handleMemberHome(
     "id,run_code,service_type,scheduled_start_at,scheduled_end_at,actual_start_at,actual_end_at,run_status"
   );
   const runById = new Map(runs.map((row) => [row.id, row]));
-
   const changeParams = new URLSearchParams();
   changeParams.set(
     "select",
@@ -1109,27 +1003,26 @@ async function handleMemberHome(
     env,
     `shuttle_change_requests?${changeParams.toString()}`
   );
-
   return successResponse(
     {
       member: publicMemberGuardian(guardian),
       facility: publicFacility(facility),
       serviceDate,
-      riders: allowedRiderIds.map((riderId) =>
-        publicMemberRider(
+      riders: allowedRiderIds.map(
+        (riderId) => publicMemberRider(
           riderById.get(riderId),
           linkByRiderId.get(riderId)
         )
       ),
-      schedules: schedules.map((row) =>
-        publicMemberSchedule(
+      schedules: schedules.map(
+        (row) => publicMemberSchedule(
           row,
           riderById.get(row.rider_id),
           locationById
         )
       ),
-      stops: stops.map((row) =>
-        publicMemberStop(
+      stops: stops.map(
+        (row) => publicMemberStop(
           row,
           riderById.get(row.rider_id),
           runById.get(row.run_id),
@@ -1138,29 +1031,23 @@ async function handleMemberHome(
       ),
       changeRequests: (changeRows || []).map(
         publicMemberChangeRequest
-      ),
+      )
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleLogout(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleMemberHome, "handleMemberHome");
+async function handleLogout(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
     "driver",
     "attendant",
     "reception",
-    "guardian",
+    "guardian"
   ]);
-
   if (session.actorType === "staff" && isUuid(session.actorId)) {
     await revokeStaffSession(
       env,
@@ -1170,7 +1057,6 @@ async function handleLogout(
       "logout"
     );
   }
-
   await writeAuditLog(env, {
     facilityId: session.facilityId,
     actorType: session.actorType,
@@ -1182,38 +1068,30 @@ async function handleLogout(
     request,
     newData: {
       serverRevoked: session.actorType === "staff" && isUuid(session.actorId),
-      reason: "logout",
-    },
+      reason: "logout"
+    }
   });
-
   return successResponse(
     {
       loggedOut: true,
-      message: "ログアウトしました。端末の認証情報を削除してください。",
+      message: "\u30ED\u30B0\u30A2\u30A6\u30C8\u3057\u307E\u3057\u305F\u3002\u7AEF\u672B\u306E\u8A8D\u8A3C\u60C5\u5831\u3092\u524A\u9664\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleSystemCheck(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleLogout, "handleLogout");
+async function handleSystemCheck(request, env, corsOrigin, requestId) {
   assertBaseConfiguration(env, { requireSession: true });
   await readJsonObject(request, { allowEmpty: true });
   const session = await requireSession(request, env, [
     "admin",
-    "dispatcher",
+    "dispatcher"
   ]);
   await enforceRateLimit(request, env, "system-check", session);
-
   const facility = await findFacilityById(env, session.facilityId);
   assertFacilityEnvironment(facility, env);
-
   const settingsParams = new URLSearchParams();
   settingsParams.set(
     "select",
@@ -1221,7 +1099,6 @@ async function handleSystemCheck(
   );
   settingsParams.set("facility_id", `eq.${facility.id}`);
   settingsParams.set("limit", "1");
-
   const [
     databaseCheck,
     settingsRows,
@@ -1230,7 +1107,7 @@ async function handleSystemCheck(
     phoneC,
     phoneD,
     demoStatus,
-    demoMemberStatus,
+    demoMemberStatus
   ] = await Promise.all([
     supabaseRpc(env, "shuttle_schema_check", {}),
     supabaseRequest(
@@ -1238,101 +1115,53 @@ async function handleSystemCheck(
       `shuttle_settings?${settingsParams.toString()}`
     ),
     supabaseRpc(env, "shuttle_normalize_phone", {
-      p_phone: "090-1234-5678",
+      p_phone: "090-1234-5678"
     }),
     supabaseRpc(env, "shuttle_normalize_phone", {
-      p_phone: "０９０ １２３４ ５６７８",
+      p_phone: "\uFF10\uFF19\uFF10 \uFF11\uFF12\uFF13\uFF14 \uFF15\uFF16\uFF17\uFF18"
     }),
     supabaseRpc(env, "shuttle_normalize_phone", {
-      p_phone: "+81 90 1234 5678",
+      p_phone: "+81 90 1234 5678"
     }),
     supabaseRpc(env, "shuttle_normalize_phone", {
-      p_phone: "0081 90 1234 5678",
+      p_phone: "0081 90 1234 5678"
     }),
-    facility.environment === "demo"
-      ? supabaseRpc(env, "shuttle_demo_status", {
-          p_facility_id: facility.id,
-        })
-      : Promise.resolve(null),
-    facility.environment === "demo"
-      ? getDemoMemberStatus(env, facility.id)
-      : Promise.resolve(null),
+    facility.environment === "demo" ? supabaseRpc(env, "shuttle_demo_status", {
+      p_facility_id: facility.id
+    }) : Promise.resolve(null),
+    facility.environment === "demo" ? getDemoMemberStatus(env, facility.id) : Promise.resolve(null)
   ]);
-
-  const settings = Array.isArray(settingsRows)
-    ? settingsRows[0]
-    : null;
-const phoneNormalizationOk =
-  phoneA === "09012345678" &&
-  phoneB === phoneA &&
-  phoneC === phoneA &&
-  phoneD === phoneA;
-const workerPhoneValues = [
-  normalizeJapanesePhone("090-1234-5678"),
-  normalizeJapanesePhone("090 1234 5678"),
-  normalizeJapanesePhone("０９０ １２３４ ５６７８"),
-  normalizeJapanesePhone("+81 90 1234 5678"),
-  normalizeJapanesePhone("0081 90 1234 5678"),
-];
-const workerPhoneNormalizationOk = workerPhoneValues.every(
-  (value) => value === "09012345678"
-);
-  const databaseOk =
-    databaseCheck &&
-    databaseCheck.ok === true &&
-    databaseCheck.version === DATABASE_VERSION;
-  const facilitySettingsOk =
-    settings &&
-    settings.schedule_step_minutes === 5;
-  const productionGuardOk =
-    env.PRODUCTION_GUARD === "enabled" &&
-    facility.environment === env.APP_ENVIRONMENT &&
-    (
-      facility.environment !== "production" ||
-      (
-        typeof env.ADMIN_ACCESS_CODE === "string" &&
-        env.ADMIN_ACCESS_CODE.length >= 12 &&
-        env.ADMIN_ACCESS_CODE !== "1234"
-      )
-    );
-  const corsConfigured =
-    parseAllowedOrigins(env.ALLOWED_ORIGINS).length > 0;
-  const lineConfigured =
-    typeof env.LINE_CHANNEL_ID === "string" &&
-    /^[0-9]{5,20}$/.test(env.LINE_CHANNEL_ID);
+  const settings = Array.isArray(settingsRows) ? settingsRows[0] : null;
+  const phoneNormalizationOk = phoneA === "09012345678" && phoneB === phoneA && phoneC === phoneA && phoneD === phoneA;
+  const workerPhoneValues = [
+    normalizeJapanesePhone("090-1234-5678"),
+    normalizeJapanesePhone("090 1234 5678"),
+    normalizeJapanesePhone("\uFF10\uFF19\uFF10 \uFF11\uFF12\uFF13\uFF14 \uFF15\uFF16\uFF17\uFF18"),
+    normalizeJapanesePhone("+81 90 1234 5678"),
+    normalizeJapanesePhone("0081 90 1234 5678")
+  ];
+  const workerPhoneNormalizationOk = workerPhoneValues.every(
+    (value) => value === "09012345678"
+  );
+  const databaseOk = databaseCheck && databaseCheck.ok === true && databaseCheck.version === DATABASE_VERSION;
+  const facilitySettingsOk = settings && settings.schedule_step_minutes === 5;
+  const productionGuardOk = env.PRODUCTION_GUARD === "enabled" && facility.environment === env.APP_ENVIRONMENT && (facility.environment !== "production" || typeof env.ADMIN_ACCESS_CODE === "string" && env.ADMIN_ACCESS_CODE.length >= 12 && env.ADMIN_ACCESS_CODE !== "1234");
+  const corsConfigured = parseAllowedOrigins(env.ALLOWED_ORIGINS).length > 0;
+  const lineConfigured = typeof env.LINE_CHANNEL_ID === "string" && /^[0-9]{5,20}$/.test(env.LINE_CHANNEL_ID);
   const rateLimitConfigured = Boolean(env.RATE_LIMITER);
-  const demoDataOk =
-    facility.environment !== "demo" ||
-    (
-      demoStatus &&
-      demoStatus.ok === true &&
-      demoStatus.prepared === true
-    );
-  const demoMemberOk =
-    facility.environment !== "demo" ||
-    demoMemberStatus?.ready === true;
-  const memberAuthenticationOk =
-    facility.environment === "demo"
-      ? demoMemberOk
-      : lineConfigured;
-  const requiredOk =
-    databaseOk &&
-    facilitySettingsOk &&
-    phoneNormalizationOk &&
-    workerPhoneNormalizationOk &&
-    productionGuardOk &&
-    demoDataOk &&
-    memberAuthenticationOk;
-
+  const demoDataOk = facility.environment !== "demo" || demoStatus && demoStatus.ok === true && demoStatus.prepared === true;
+  const demoMemberOk = facility.environment !== "demo" || demoMemberStatus?.ready === true;
+  const memberAuthenticationOk = facility.environment === "demo" ? demoMemberOk : lineConfigured;
+  const requiredOk = databaseOk && facilitySettingsOk && phoneNormalizationOk && workerPhoneNormalizationOk && productionGuardOk && demoDataOk && memberAuthenticationOk;
   return successResponse(
     {
       systemCheck: {
         ok: requiredOk,
         stage: "SHUTTLE-R2",
-        checkedAt: new Date().toISOString(),
+        checkedAt: (/* @__PURE__ */ new Date()).toISOString(),
         worker: {
           status: "pass",
-          version: WORKER_VERSION,
+          version: WORKER_VERSION
         },
         database: {
           status: databaseOk ? "pass" : "fail",
@@ -1340,87 +1169,55 @@ const workerPhoneNormalizationOk = workerPhoneValues.every(
           requiredVersion: DATABASE_VERSION,
           missingTables: databaseCheck?.missing_tables || [],
           missingRpcs: databaseCheck?.missing_rpcs || [],
-          rlsDisabledTables:
-            databaseCheck?.rls_disabled_tables || [],
-          constraintCount:
-            databaseCheck?.constraint_count ?? null,
-          indexCount: databaseCheck?.index_count ?? null,
+          rlsDisabledTables: databaseCheck?.rls_disabled_tables || [],
+          constraintCount: databaseCheck?.constraint_count ?? null,
+          indexCount: databaseCheck?.index_count ?? null
         },
         facility: {
           status: facilitySettingsOk ? "pass" : "fail",
           facilityCode: facility.facility_code,
           environment: facility.environment,
-          scheduleStepMinutes:
-            settings?.schedule_step_minutes ?? null,
-          businessStartTime:
-            settings?.business_start_time ?? null,
-          businessEndTime:
-            settings?.business_end_time ?? null,
+          scheduleStepMinutes: settings?.schedule_step_minutes ?? null,
+          businessStartTime: settings?.business_start_time ?? null,
+          businessEndTime: settings?.business_end_time ?? null
         },
-phoneNormalization: {
-  status:
-    phoneNormalizationOk && workerPhoneNormalizationOk
-      ? "pass"
-      : "fail",
-  normalizedValue: phoneNormalizationOk ? phoneA : null,
-  workerNormalizedValue:
-    workerPhoneNormalizationOk ? workerPhoneValues[4] : null,
-  zeroZero81Checked: true,
-},
+        phoneNormalization: {
+          status: phoneNormalizationOk && workerPhoneNormalizationOk ? "pass" : "fail",
+          normalizedValue: phoneNormalizationOk ? phoneA : null,
+          workerNormalizedValue: workerPhoneNormalizationOk ? workerPhoneValues[4] : null,
+          zeroZero81Checked: true
+        },
         productionGuard: {
-          status: productionGuardOk ? "pass" : "fail",
+          status: productionGuardOk ? "pass" : "fail"
         },
         demoData: {
-          status:
-            facility.environment !== "demo"
-              ? "not_applicable"
-              : demoDataOk
-                ? "pass"
-                : "pending",
+          status: facility.environment !== "demo" ? "not_applicable" : demoDataOk ? "pass" : "pending",
           version: DEMO_PREPARE_VERSION,
-          prepared:
-            facility.environment === "demo"
-              ? demoStatus?.prepared === true
-              : null,
-          duplicateSafe:
-            facility.environment === "demo"
-              ? demoStatus?.duplicate_safe === true
-              : null,
+          prepared: facility.environment === "demo" ? demoStatus?.prepared === true : null,
+          duplicateSafe: facility.environment === "demo" ? demoStatus?.duplicate_safe === true : null,
           staffCount: demoStatus?.staff_count ?? null,
           vehicleCount: demoStatus?.vehicle_count ?? null,
           riderCount: demoStatus?.rider_count ?? null,
           locationCount: demoStatus?.location_count ?? null,
           scheduleCount: demoStatus?.schedule_count ?? null,
-          dispatcherLoginReady:
-            demoStatus?.dispatcher_login_ready ?? null,
-          memberLoginReady:
-            facility.environment === "demo"
-              ? demoMemberOk
-              : null,
-          guardianCount:
-            demoMemberStatus?.guardianCount ?? null,
-          guardianLinkCount:
-            demoMemberStatus?.linkCount ?? null,
+          dispatcherLoginReady: demoStatus?.dispatcher_login_ready ?? null,
+          memberLoginReady: facility.environment === "demo" ? demoMemberOk : null,
+          guardianCount: demoMemberStatus?.guardianCount ?? null,
+          guardianLinkCount: demoMemberStatus?.linkCount ?? null
         },
         browserCors: {
           status: corsConfigured ? "pass" : "pending",
-          requiredBeforeFrontendPublication: true,
+          requiredBeforeFrontendPublication: true
         },
         lineMemberAuthentication: {
           status: lineConfigured ? "pass" : "pending",
           configured: lineConfigured,
-          requiredAtStep:
-            facility.environment === "production"
-              ? "本番導入前"
-              : "LIFF実機確認時",
-          demoPortalReady:
-            facility.environment === "demo"
-              ? demoMemberOk
-              : null,
+          requiredAtStep: facility.environment === "production" ? "\u672C\u756A\u5C0E\u5165\u524D" : "LIFF\u5B9F\u6A5F\u78BA\u8A8D\u6642",
+          demoPortalReady: facility.environment === "demo" ? demoMemberOk : null
         },
         rateLimiting: {
           status: rateLimitConfigured ? "pass" : "recommended",
-          bindingName: "RATE_LIMITER",
+          bindingName: "RATE_LIMITER"
         },
         operationalApi: {
           status: "pass",
@@ -1436,42 +1233,30 @@ phoneNormalization: {
           optimisticLocking: true,
           idempotencyKeys: true,
           demoPrepare: true,
-          staffSessionRevocation: true,
-        },
-      },
+          staffSessionRevocation: true
+        }
+      }
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleDemoPrepare(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleSystemCheck, "handleSystemCheck");
+async function handleDemoPrepare(request, env, corsOrigin, requestId) {
   assertBaseConfiguration(env, { requireSession: true });
   const body = await readJsonObject(request, { allowEmpty: true });
   const session = await requireSession(request, env, ["admin"]);
   await enforceRateLimit(request, env, "demo-prepare", session);
-
   const facility = await findFacilityById(env, session.facilityId);
   assertFacilityEnvironment(facility, env);
-
-  if (
-    env.PRODUCTION_GUARD !== "enabled" ||
-    env.APP_ENVIRONMENT !== "demo" ||
-    facility.environment !== "demo"
-  ) {
+  if (env.PRODUCTION_GUARD !== "enabled" || env.APP_ENVIRONMENT !== "demo" || facility.environment !== "demo") {
     throw new AppError(
       403,
       "DEMO_PREPARE_FORBIDDEN",
-      "本番事業所ではデモデータを準備できません。"
+      "\u672C\u756A\u4E8B\u696D\u6240\u3067\u306F\u30C7\u30E2\u30C7\u30FC\u30BF\u3092\u6E96\u5099\u3067\u304D\u307E\u305B\u3093\u3002"
     );
   }
-
   return await runIdempotentOperation(
     request,
     env,
@@ -1487,26 +1272,20 @@ async function handleDemoPrepare(
         "shuttle_demo_prepare",
         {
           p_facility_id: facility.id,
-          p_staff_pin_hash: pinHash,
+          p_staff_pin_hash: pinHash
         }
       );
-
-      if (
-        !demoData ||
-        demoData.ok !== true ||
-        demoData.prepared !== true
-      ) {
+      if (!demoData || demoData.ok !== true || demoData.prepared !== true) {
         throw new AppError(
           502,
           "DEMO_PREPARE_INCOMPLETE",
-          "デモデータの準備結果を確認できませんでした。再度お試しください。"
+          "\u30C7\u30E2\u30C7\u30FC\u30BF\u306E\u6E96\u5099\u7D50\u679C\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002"
         );
       }
       const demoMember = await ensureDemoMember(
         env,
         facility.id
       );
-
       await writeAuditLog(env, {
         facilityId: facility.id,
         actorType: session.actorType,
@@ -1518,39 +1297,35 @@ async function handleDemoPrepare(
         request,
         newData: {
           version: DEMO_PREPARE_VERSION,
-          duplicateSafe: true,
-        },
+          duplicateSafe: true
+        }
       });
-
       return {
         status: 200,
         payload: {
           demoData: {
-            version:
-              demoData.version ||
-              DEMO_PREPARE_VERSION,
+            version: demoData.version || DEMO_PREPARE_VERSION,
             prepared: true,
-            duplicateSafe:
-              demoData.duplicate_safe === true,
-            counts: demoData.counts || {},
+            duplicateSafe: demoData.duplicate_safe === true,
+            counts: demoData.counts || {}
           },
           demoStaff: {
             loginId: "demo.dispatcher",
             pin: DEMO_STAFF_PIN,
-            role: "dispatcher",
+            role: "dispatcher"
           },
           demoMember: {
             guardianCode: demoMember.guardian.guardian_code,
             pin: DEMO_GUARDIAN_PIN,
             fullName: demoMember.guardian.full_name,
-            riderName: demoMember.rider.full_name,
-          },
-        },
+            riderName: demoMember.rider.full_name
+          }
+        }
       };
     }
   );
 }
-
+__name(handleDemoPrepare, "handleDemoPrepare");
 async function ensureDemoMember(env, facilityId) {
   const riderParams = new URLSearchParams();
   riderParams.set("select", "id,rider_code,full_name");
@@ -1567,10 +1342,9 @@ async function ensureDemoMember(env, facilityId) {
     throw new AppError(
       502,
       "DEMO_MEMBER_RIDER_MISSING",
-      "デモ家族に紐づける利用者を確認できませんでした。"
+      "\u30C7\u30E2\u5BB6\u65CF\u306B\u7D10\u3065\u3051\u308B\u5229\u7528\u8005\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002"
     );
   }
-
   const guardianParams = new URLSearchParams();
   guardianParams.set(
     "select",
@@ -1583,10 +1357,7 @@ async function ensureDemoMember(env, facilityId) {
     env,
     `shuttle_guardians?${guardianParams.toString()}`
   );
-  let guardian = Array.isArray(guardianRows)
-    ? guardianRows[0]
-    : null;
-
+  let guardian = Array.isArray(guardianRows) ? guardianRows[0] : null;
   if (!guardian) {
     const inserted = await supabaseRequest(
       env,
@@ -1596,14 +1367,14 @@ async function ensureDemoMember(env, facilityId) {
         body: {
           facility_id: facilityId,
           guardian_code: DEMO_GUARDIAN_CODE,
-          full_name: "デモ 家族A",
-          relationship: "家族",
+          full_name: "\u30C7\u30E2 \u5BB6\u65CFA",
+          relationship: "\u5BB6\u65CF",
           phone: "090-0000-0301",
           link_status: "approved",
           notification_preferences: {},
-          is_active: true,
+          is_active: true
         },
-        prefer: "return=representation",
+        prefer: "return=representation"
       }
     );
     guardian = Array.isArray(inserted) ? inserted[0] : null;
@@ -1617,13 +1388,13 @@ async function ensureDemoMember(env, facilityId) {
       {
         method: "PATCH",
         body: {
-          full_name: "デモ 家族A",
-          relationship: "家族",
+          full_name: "\u30C7\u30E2 \u5BB6\u65CFA",
+          relationship: "\u5BB6\u65CF",
           phone: "090-0000-0301",
           link_status: "approved",
-          is_active: true,
+          is_active: true
         },
-        prefer: "return=representation",
+        prefer: "return=representation"
       }
     );
     guardian = Array.isArray(updated) ? updated[0] : guardian;
@@ -1632,10 +1403,9 @@ async function ensureDemoMember(env, facilityId) {
     throw new AppError(
       502,
       "DEMO_MEMBER_GUARDIAN_MISSING",
-      "デモ家族情報を準備できませんでした。"
+      "\u30C7\u30E2\u5BB6\u65CF\u60C5\u5831\u3092\u6E96\u5099\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002"
     );
   }
-
   const linkParams = new URLSearchParams();
   linkParams.set("select", "id,approved_at");
   linkParams.set("facility_id", `eq.${facilityId}`);
@@ -1660,10 +1430,10 @@ async function ensureDemoMember(env, facilityId) {
           is_primary: true,
           can_view_schedule: true,
           can_request_change: true,
-          approved_at: new Date().toISOString(),
-          approved_by_staff_id: null,
+          approved_at: (/* @__PURE__ */ new Date()).toISOString(),
+          approved_by_staff_id: null
         },
-        prefer: "return=representation",
+        prefer: "return=representation"
       }
     );
     link = Array.isArray(inserted) ? inserted[0] : null;
@@ -1680,9 +1450,9 @@ async function ensureDemoMember(env, facilityId) {
           is_primary: true,
           can_view_schedule: true,
           can_request_change: true,
-          approved_at: link.approved_at || new Date().toISOString(),
+          approved_at: link.approved_at || (/* @__PURE__ */ new Date()).toISOString()
         },
-        prefer: "return=representation",
+        prefer: "return=representation"
       }
     );
     link = Array.isArray(updated) ? updated[0] : link;
@@ -1691,12 +1461,12 @@ async function ensureDemoMember(env, facilityId) {
     throw new AppError(
       502,
       "DEMO_MEMBER_LINK_MISSING",
-      "デモ家族と利用者を紐づけできませんでした。"
+      "\u30C7\u30E2\u5BB6\u65CF\u3068\u5229\u7528\u8005\u3092\u7D10\u3065\u3051\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002"
     );
   }
   return { guardian, rider, link };
 }
-
+__name(ensureDemoMember, "ensureDemoMember");
 async function getDemoMemberStatus(env, facilityId) {
   const guardianParams = new URLSearchParams();
   guardianParams.set("select", "id");
@@ -1708,9 +1478,7 @@ async function getDemoMemberStatus(env, facilityId) {
     env,
     `shuttle_guardians?${guardianParams.toString()}`
   );
-  const guardian = Array.isArray(guardianRows)
-    ? guardianRows[0]
-    : null;
+  const guardian = Array.isArray(guardianRows) ? guardianRows[0] : null;
   if (!guardian) {
     return { ready: false, guardianCount: 0, linkCount: 0 };
   }
@@ -1727,50 +1495,43 @@ async function getDemoMemberStatus(env, facilityId) {
   return {
     ready: linkCount > 0,
     guardianCount: 1,
-    linkCount,
+    linkCount
   };
 }
-
-async function handleDynamicRoute(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  path
-) {
+__name(getDemoMemberStatus, "getDemoMemberStatus");
+async function handleDynamicRoute(request, env, corsOrigin, requestId, path) {
   const method = request.method.toUpperCase();
-  const uuidPattern =
-    "([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
+  const uuidPattern = "([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
   const routes = [
     {
       method: "PATCH",
       pattern: new RegExp(`^/v1/staff/${uuidPattern}$`, "i"),
-      handler: handleStaffUpdate,
+      handler: handleStaffUpdate
     },
     {
       method: "PATCH",
       pattern: new RegExp(`^/v1/vehicles/${uuidPattern}$`, "i"),
-      handler: handleVehicleUpdate,
+      handler: handleVehicleUpdate
     },
     {
       method: "GET",
       pattern: new RegExp(`^/v1/riders/${uuidPattern}$`, "i"),
-      handler: handleRiderDetail,
+      handler: handleRiderDetail
     },
     {
       method: "PATCH",
       pattern: new RegExp(`^/v1/riders/${uuidPattern}$`, "i"),
-      handler: handleRiderUpdate,
+      handler: handleRiderUpdate
     },
     {
       method: "PATCH",
       pattern: new RegExp(`^/v1/guardians/${uuidPattern}$`, "i"),
-      handler: handleGuardianUpdate,
+      handler: handleGuardianUpdate
     },
     {
       method: "PATCH",
       pattern: new RegExp(`^/v1/locations/${uuidPattern}$`, "i"),
-      handler: handleLocationUpdate,
+      handler: handleLocationUpdate
     },
     {
       method: "PATCH",
@@ -1778,17 +1539,17 @@ async function handleDynamicRoute(
         `^/v1/regular-schedules/${uuidPattern}$`,
         "i"
       ),
-      handler: handleRegularScheduleUpdate,
+      handler: handleRegularScheduleUpdate
     },
     {
       method: "GET",
       pattern: new RegExp(`^/v1/runs/${uuidPattern}$`, "i"),
-      handler: handleRunDetail,
+      handler: handleRunDetail
     },
     {
       method: "PATCH",
       pattern: new RegExp(`^/v1/runs/${uuidPattern}$`, "i"),
-      handler: handleRunUpdate,
+      handler: handleRunUpdate
     },
     {
       method: "POST",
@@ -1796,7 +1557,7 @@ async function handleDynamicRoute(
         `^/v1/runs/${uuidPattern}/staff$`,
         "i"
       ),
-      handler: handleRunStaffAssign,
+      handler: handleRunStaffAssign
     },
     {
       method: "POST",
@@ -1804,7 +1565,7 @@ async function handleDynamicRoute(
         `^/v1/runs/${uuidPattern}/staff/remove$`,
         "i"
       ),
-      handler: handleRunStaffRemove,
+      handler: handleRunStaffRemove
     },
     {
       method: "POST",
@@ -1812,7 +1573,7 @@ async function handleDynamicRoute(
         `^/v1/stops/${uuidPattern}/events$`,
         "i"
       ),
-      handler: handleRideEvent,
+      handler: handleRideEvent
     },
     {
       method: "POST",
@@ -1820,7 +1581,7 @@ async function handleDynamicRoute(
         `^/v1/stops/${uuidPattern}/correct$`,
         "i"
       ),
-      handler: handleStopStatusCorrection,
+      handler: handleStopStatusCorrection
     },
     {
       method: "POST",
@@ -1828,10 +1589,9 @@ async function handleDynamicRoute(
         `^/v1/change-requests/${uuidPattern}/review$`,
         "i"
       ),
-      handler: handleChangeRequestReview,
-    },
+      handler: handleChangeRequestReview
+    }
   ];
-
   for (const route of routes) {
     const match = path.match(route.pattern);
     if (match && route.method === method) {
@@ -1846,19 +1606,13 @@ async function handleDynamicRoute(
   }
   return null;
 }
-
-async function handleStaffList(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleDynamicRoute, "handleDynamicRoute");
+async function handleStaffList(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
-    "dispatcher",
+    "dispatcher"
   ]);
   await enforceRateLimit(request, env, "staff-list", session);
-
   const params = new URLSearchParams();
   params.set(
     "select",
@@ -1871,46 +1625,39 @@ async function handleStaffList(
     env,
     `shuttle_staff?${params.toString()}`
   );
-
   return successResponse(
     {
       staff: (rows || []).map(publicStaff),
-      count: Array.isArray(rows) ? rows.length : 0,
+      count: Array.isArray(rows) ? rows.length : 0
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleStaffCreate(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleStaffList, "handleStaffList");
+async function handleStaffCreate(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, ["admin"]);
   await enforceRateLimit(request, env, "staff-create", session);
   const body = await readJsonObject(request);
-  const staffCode = requireCode(body.staffCode, "スタッフコード");
-  const fullName = requireString(body.fullName, "氏名", 1, 100);
+  const staffCode = requireCode(body.staffCode, "\u30B9\u30BF\u30C3\u30D5\u30B3\u30FC\u30C9");
+  const fullName = requireString(body.fullName, "\u6C0F\u540D", 1, 100);
   const staffRole = requireEnum(
     body.staffRole,
-    "権限",
+    "\u6A29\u9650",
     ["admin", "dispatcher", "driver", "attendant", "reception"]
   );
-  const phone = optionalPhone(body.phone, "電話番号");
+  const phone = optionalPhone(body.phone, "\u96FB\u8A71\u756A\u53F7");
   const loginId = optionalLoginId(body.loginId);
   const pin = optionalPin(body.pin);
-  if ((loginId && !pin) || (!loginId && pin)) {
+  if (loginId && !pin || !loginId && pin) {
     throw new AppError(
       400,
       "LOGIN_PAIR_REQUIRED",
-      "ログインIDと暗証番号は両方入力してください。"
+      "\u30ED\u30B0\u30A4\u30F3ID\u3068\u6697\u8A3C\u756A\u53F7\u306F\u4E21\u65B9\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-  const isActive = optionalBoolean(body.isActive, true, "有効状態");
-
+  const isActive = optionalBoolean(body.isActive, true, "\u6709\u52B9\u72B6\u614B");
   return await runIdempotentOperation(
     request,
     env,
@@ -1930,9 +1677,9 @@ async function handleStaffCreate(
           phone,
           login_id: loginId,
           pin_hash: pin ? await hashPbkdf2Pin(pin, env.SESSION_SECRET) : null,
-          is_active: isActive,
+          is_active: isActive
         },
-        prefer: "return=representation",
+        prefer: "return=representation"
       });
       const staff = Array.isArray(rows) ? rows[0] : null;
       await writeAuditLog(env, {
@@ -1943,57 +1690,49 @@ async function handleStaffCreate(
         entityType: "staff",
         entityId: staff?.id || null,
         requestId,
-        request,
+        request
       });
       return {
         status: 201,
-        payload: { staff: publicStaff(staff) },
+        payload: { staff: publicStaff(staff) }
       };
     }
   );
 }
-
-async function handleStaffUpdate(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  staffId
-) {
+__name(handleStaffCreate, "handleStaffCreate");
+async function handleStaffUpdate(request, env, corsOrigin, requestId, staffId) {
   const session = await requireSession(request, env, ["admin"]);
   await enforceRateLimit(request, env, "staff-update", session);
   const body = await readJsonObject(request);
   const expectedUpdatedAt = requireIsoTimestamp(
     body.expectedUpdatedAt,
-    "更新前日時"
+    "\u66F4\u65B0\u524D\u65E5\u6642"
   );
   const changes = {};
-
-  if (body.fullName !== undefined) {
-    changes.full_name = requireString(body.fullName, "氏名", 1, 100);
+  if (body.fullName !== void 0) {
+    changes.full_name = requireString(body.fullName, "\u6C0F\u540D", 1, 100);
   }
-  if (body.staffRole !== undefined) {
+  if (body.staffRole !== void 0) {
     changes.staff_role = requireEnum(
       body.staffRole,
-      "権限",
+      "\u6A29\u9650",
       ["admin", "dispatcher", "driver", "attendant", "reception"]
     );
   }
-  if (body.phone !== undefined) {
-    changes.phone = optionalPhone(body.phone, "電話番号");
+  if (body.phone !== void 0) {
+    changes.phone = optionalPhone(body.phone, "\u96FB\u8A71\u756A\u53F7");
   }
-  if (body.loginId !== undefined) {
+  if (body.loginId !== void 0) {
     changes.login_id = optionalLoginId(body.loginId);
   }
-  if (body.pin !== undefined) {
+  if (body.pin !== void 0) {
     const pin = optionalPin(body.pin);
     changes.pin_hash = pin ? await hashPbkdf2Pin(pin, env.SESSION_SECRET) : null;
   }
-  if (body.isActive !== undefined) {
-    changes.is_active = requireBoolean(body.isActive, "有効状態");
+  if (body.isActive !== void 0) {
+    changes.is_active = requireBoolean(body.isActive, "\u6709\u52B9\u72B6\u614B");
   }
   assertHasChanges(changes);
-
   const params = new URLSearchParams();
   params.set("id", `eq.${staffId}`);
   params.set("facility_id", `eq.${session.facilityId}`);
@@ -2004,42 +1743,42 @@ async function handleStaffUpdate(
     {
       method: "PATCH",
       body: changes,
-      prefer: "return=representation",
+      prefer: "return=representation"
     }
   );
-const staff = Array.isArray(rows) ? rows[0] : null;
-if (!staff) {
-  throw staleUpdateError();
-}
-const authorityChanged = [
-  "staff_role",
-  "is_active",
-  "login_id",
-  "pin_hash",
-].some((key) => Object.prototype.hasOwnProperty.call(changes, key));
-if (authorityChanged) {
-  await revokeStaffSessionsForAuthorityChange(
-    env,
-    session.facilityId,
-    staffId
-  );
+  const staff = Array.isArray(rows) ? rows[0] : null;
+  if (!staff) {
+    throw staleUpdateError();
+  }
+  const authorityChanged = [
+    "staff_role",
+    "is_active",
+    "login_id",
+    "pin_hash"
+  ].some((key) => Object.prototype.hasOwnProperty.call(changes, key));
+  if (authorityChanged) {
+    await revokeStaffSessionsForAuthorityChange(
+      env,
+      session.facilityId,
+      staffId
+    );
+    await writeAuditLog(env, {
+      facilityId: session.facilityId,
+      actorType: session.actorType,
+      actorId: session.actorId,
+      action: "staff_authority_changed",
+      entityType: "staff",
+      entityId: staffId,
+      requestId,
+      request,
+      newData: {
+        staffRole: staff.staff_role,
+        isActive: staff.is_active,
+        activeSessionsRevoked: true
+      }
+    });
+  }
   await writeAuditLog(env, {
-    facilityId: session.facilityId,
-    actorType: session.actorType,
-    actorId: session.actorId,
-    action: "staff_authority_changed",
-    entityType: "staff",
-    entityId: staffId,
-    requestId,
-    request,
-    newData: {
-      staffRole: staff.staff_role,
-      isActive: staff.is_active,
-      activeSessionsRevoked: true,
-    },
-  });
-}
-await writeAuditLog(env, {
     facilityId: session.facilityId,
     actorType: session.actorType,
     actorId: session.actorId,
@@ -2047,7 +1786,7 @@ await writeAuditLog(env, {
     entityType: "staff",
     entityId: staffId,
     requestId,
-    request,
+    request
   });
   return successResponse(
     { staff: publicStaff(staff) },
@@ -2056,19 +1795,14 @@ await writeAuditLog(env, {
     requestId
   );
 }
-
-async function handleVehicleList(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleStaffUpdate, "handleStaffUpdate");
+async function handleVehicleList(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
     "driver",
     "attendant",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "vehicle-list", session);
   const params = new URLSearchParams();
@@ -2086,25 +1820,20 @@ async function handleVehicleList(
   return successResponse(
     {
       vehicles: (rows || []).map(publicVehicle),
-      count: Array.isArray(rows) ? rows.length : 0,
+      count: Array.isArray(rows) ? rows.length : 0
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleVehicleCreate(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleVehicleList, "handleVehicleList");
+async function handleVehicleCreate(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, ["admin"]);
   await enforceRateLimit(request, env, "vehicle-create", session);
   const body = await readJsonObject(request);
-  const vehicleCode = requireCode(body.vehicleCode, "車両コード");
-  const vehicleName = requireString(body.vehicleName, "車両名", 1, 100);
+  const vehicleCode = requireCode(body.vehicleCode, "\u8ECA\u4E21\u30B3\u30FC\u30C9");
+  const vehicleName = requireString(body.vehicleName, "\u8ECA\u4E21\u540D", 1, 100);
   return await runIdempotentOperation(
     request,
     env,
@@ -2122,36 +1851,36 @@ async function handleVehicleCreate(
           vehicle_name: vehicleName,
           plate_number: optionalString(
             body.plateNumber,
-            "ナンバー",
+            "\u30CA\u30F3\u30D0\u30FC",
             1,
             50
           ),
           passenger_capacity: requireInteger(
             body.passengerCapacity ?? 4,
-            "通常座席数",
+            "\u901A\u5E38\u5EA7\u5E2D\u6570",
             0,
             100
           ),
           wheelchair_capacity: requireInteger(
             body.wheelchairCapacity ?? 0,
-            "車いす定員",
+            "\u8ECA\u3044\u3059\u5B9A\u54E1",
             0,
             20
           ),
           has_lift: optionalBoolean(
             body.hasLift,
             false,
-            "リフト装備"
+            "\u30EA\u30D5\u30C8\u88C5\u5099"
           ),
           vehicle_status: optionalEnum(
             body.vehicleStatus,
-            "車両状態",
+            "\u8ECA\u4E21\u72B6\u614B",
             ["available", "maintenance", "unavailable"],
             "available"
           ),
-          is_active: optionalBoolean(body.isActive, true, "有効状態"),
+          is_active: optionalBoolean(body.isActive, true, "\u6709\u52B9\u72B6\u614B")
         },
-        prefer: "return=representation",
+        prefer: "return=representation"
       });
       const vehicle = Array.isArray(rows) ? rows[0] : null;
       await writeAuditLog(env, {
@@ -2162,75 +1891,69 @@ async function handleVehicleCreate(
         entityType: "vehicle",
         entityId: vehicle?.id || null,
         requestId,
-        request,
+        request
       });
       return {
         status: 201,
-        payload: { vehicle: publicVehicle(vehicle) },
+        payload: { vehicle: publicVehicle(vehicle) }
       };
     }
   );
 }
-
-async function handleVehicleUpdate(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  vehicleId
-) {
+__name(handleVehicleCreate, "handleVehicleCreate");
+async function handleVehicleUpdate(request, env, corsOrigin, requestId, vehicleId) {
   const session = await requireSession(request, env, ["admin"]);
   await enforceRateLimit(request, env, "vehicle-update", session);
   const body = await readJsonObject(request);
   const expectedUpdatedAt = requireIsoTimestamp(
     body.expectedUpdatedAt,
-    "更新前日時"
+    "\u66F4\u65B0\u524D\u65E5\u6642"
   );
   const changes = {};
-  if (body.vehicleName !== undefined) {
+  if (body.vehicleName !== void 0) {
     changes.vehicle_name = requireString(
       body.vehicleName,
-      "車両名",
+      "\u8ECA\u4E21\u540D",
       1,
       100
     );
   }
-  if (body.plateNumber !== undefined) {
+  if (body.plateNumber !== void 0) {
     changes.plate_number = optionalString(
       body.plateNumber,
-      "ナンバー",
+      "\u30CA\u30F3\u30D0\u30FC",
       1,
       50
     );
   }
-  if (body.passengerCapacity !== undefined) {
+  if (body.passengerCapacity !== void 0) {
     changes.passenger_capacity = requireInteger(
       body.passengerCapacity,
-      "通常座席数",
+      "\u901A\u5E38\u5EA7\u5E2D\u6570",
       0,
       100
     );
   }
-  if (body.wheelchairCapacity !== undefined) {
+  if (body.wheelchairCapacity !== void 0) {
     changes.wheelchair_capacity = requireInteger(
       body.wheelchairCapacity,
-      "車いす定員",
+      "\u8ECA\u3044\u3059\u5B9A\u54E1",
       0,
       20
     );
   }
-  if (body.hasLift !== undefined) {
-    changes.has_lift = requireBoolean(body.hasLift, "リフト装備");
+  if (body.hasLift !== void 0) {
+    changes.has_lift = requireBoolean(body.hasLift, "\u30EA\u30D5\u30C8\u88C5\u5099");
   }
-  if (body.vehicleStatus !== undefined) {
+  if (body.vehicleStatus !== void 0) {
     changes.vehicle_status = requireEnum(
       body.vehicleStatus,
-      "車両状態",
+      "\u8ECA\u4E21\u72B6\u614B",
       ["available", "maintenance", "unavailable"]
     );
   }
-  if (body.isActive !== undefined) {
-    changes.is_active = requireBoolean(body.isActive, "有効状態");
+  if (body.isActive !== void 0) {
+    changes.is_active = requireBoolean(body.isActive, "\u6709\u52B9\u72B6\u614B");
   }
   assertHasChanges(changes);
   const params = new URLSearchParams();
@@ -2243,7 +1966,7 @@ async function handleVehicleUpdate(
     {
       method: "PATCH",
       body: changes,
-      prefer: "return=representation",
+      prefer: "return=representation"
     }
   );
   const vehicle = Array.isArray(rows) ? rows[0] : null;
@@ -2258,7 +1981,7 @@ async function handleVehicleUpdate(
     entityType: "vehicle",
     entityId: vehicleId,
     requestId,
-    request,
+    request
   });
   return successResponse(
     { vehicle: publicVehicle(vehicle) },
@@ -2267,17 +1990,12 @@ async function handleVehicleUpdate(
     requestId
   );
 }
-
-async function handleRiderList(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleVehicleUpdate, "handleVehicleUpdate");
+async function handleRiderList(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "rider-list", session);
   const url = new URL(request.url);
@@ -2290,7 +2008,6 @@ async function handleRiderList(
   params.set("facility_id", `eq.${session.facilityId}`);
   params.set("order", "full_name.asc");
   params.set("limit", String(getQueryLimit(request, 50, 200)));
-
   if (query) {
     const phone = normalizeJapanesePhone(query);
     if (phone) {
@@ -2310,31 +2027,24 @@ async function handleRiderList(
   return successResponse(
     {
       riders: (rows || []).map(publicRider),
-      count: Array.isArray(rows) ? rows.length : 0,
+      count: Array.isArray(rows) ? rows.length : 0
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleRiderDetail(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  riderId
-) {
+__name(handleRiderList, "handleRiderList");
+async function handleRiderDetail(request, env, corsOrigin, requestId, riderId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
     "driver",
     "attendant",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "rider-detail", session);
   const rider = await findRiderById(env, session.facilityId, riderId);
-
   const locationParams = new URLSearchParams();
   locationParams.set(
     "select",
@@ -2344,7 +2054,6 @@ async function handleRiderDetail(
   locationParams.set("rider_id", `eq.${riderId}`);
   locationParams.set("is_active", "eq.true");
   locationParams.set("order", "location_name.asc");
-
   const linkParams = new URLSearchParams();
   linkParams.set(
     "select",
@@ -2352,7 +2061,6 @@ async function handleRiderDetail(
   );
   linkParams.set("facility_id", `eq.${session.facilityId}`);
   linkParams.set("rider_id", `eq.${riderId}`);
-
   const [locations, links] = await Promise.all([
     supabaseRequest(
       env,
@@ -2361,9 +2069,8 @@ async function handleRiderDetail(
     supabaseRequest(
       env,
       `shuttle_guardian_rider_links?${linkParams.toString()}`
-    ),
+    )
   ]);
-
   let guardians = [];
   if (Array.isArray(links) && links.length > 0) {
     const guardianIds = links.map((link) => link.guardian_id);
@@ -2383,83 +2090,76 @@ async function handleRiderDetail(
     );
     guardians = (guardianRows || []).map((row) => ({
       ...publicGuardian(row),
-      link: publicGuardianLink(linkByGuardian.get(row.id)),
+      link: publicGuardianLink(linkByGuardian.get(row.id))
     }));
   }
-
   return successResponse(
     {
       rider: publicRider(rider),
       locations: (locations || []).map(publicLocation),
-      guardians,
+      guardians
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleRiderCreate(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleRiderDetail, "handleRiderDetail");
+async function handleRiderCreate(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "rider-create", session);
   const body = await readJsonObject(request);
-  const riderCode = requireCode(body.riderCode, "利用者番号");
-  const fullName = requireString(body.fullName, "利用者氏名", 1, 100);
+  const riderCode = requireCode(body.riderCode, "\u5229\u7528\u8005\u756A\u53F7");
+  const fullName = requireString(body.fullName, "\u5229\u7528\u8005\u6C0F\u540D", 1, 100);
   const fullNameKana = optionalString(
     body.fullNameKana,
-    "ふりがな",
+    "\u3075\u308A\u304C\u306A",
     1,
     100
   );
-  const phone = optionalPhone(body.phone, "電話番号");
+  const phone = optionalPhone(body.phone, "\u96FB\u8A71\u756A\u53F7");
   const transportSupportLevel = optionalEnum(
     body.transportSupportLevel,
-    "移動支援区分",
+    "\u79FB\u52D5\u652F\u63F4\u533A\u5206",
     [
       "independent",
       "supervision",
       "partial_assist",
       "full_assist",
-      "wheelchair",
+      "wheelchair"
     ],
     "independent"
   );
   const usesWheelchair = optionalBoolean(
     body.usesWheelchair,
     transportSupportLevel === "wheelchair",
-    "車いす利用"
+    "\u8ECA\u3044\u3059\u5229\u7528"
   );
   const requiresHandover = optionalBoolean(
     body.requiresHandover,
     false,
-    "引渡し確認"
+    "\u5F15\u6E21\u3057\u78BA\u8A8D"
   );
   const transportNotes = optionalString(
     body.transportNotes,
-    "送迎上の注意",
+    "\u9001\u8FCE\u4E0A\u306E\u6CE8\u610F",
     1,
-    1000
+    1e3
   );
   const emergencyContactName = optionalString(
     body.emergencyContactName,
-    "緊急連絡先氏名",
+    "\u7DCA\u6025\u9023\u7D61\u5148\u6C0F\u540D",
     1,
     100
   );
   const emergencyContactPhone = optionalPhone(
     body.emergencyContactPhone,
-    "緊急連絡先電話番号"
+    "\u7DCA\u6025\u9023\u7D61\u5148\u96FB\u8A71\u756A\u53F7"
   );
-
   return await runIdempotentOperation(
     request,
     env,
@@ -2489,9 +2189,9 @@ async function handleRiderCreate(
           transport_notes: transportNotes,
           emergency_contact_name: emergencyContactName,
           emergency_contact_phone: emergencyContactPhone,
-          is_active: optionalBoolean(body.isActive, true, "有効状態"),
+          is_active: optionalBoolean(body.isActive, true, "\u6709\u52B9\u72B6\u614B")
         },
-        prefer: "return=representation",
+        prefer: "return=representation"
       });
       const rider = Array.isArray(rows) ? rows[0] : null;
       await writeAuditLog(env, {
@@ -2502,106 +2202,99 @@ async function handleRiderCreate(
         entityType: "rider",
         entityId: rider?.id || null,
         requestId,
-        request,
+        request
       });
       return {
         status: 201,
-        payload: { rider: publicRider(rider) },
+        payload: { rider: publicRider(rider) }
       };
     }
   );
 }
-
-async function handleRiderUpdate(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  riderId
-) {
+__name(handleRiderCreate, "handleRiderCreate");
+async function handleRiderUpdate(request, env, corsOrigin, requestId, riderId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "rider-update", session);
   const body = await readJsonObject(request);
   const expectedUpdatedAt = requireIsoTimestamp(
     body.expectedUpdatedAt,
-    "更新前日時"
+    "\u66F4\u65B0\u524D\u65E5\u6642"
   );
   const changes = {};
-  if (body.fullName !== undefined) {
+  if (body.fullName !== void 0) {
     changes.full_name = requireString(
       body.fullName,
-      "利用者氏名",
+      "\u5229\u7528\u8005\u6C0F\u540D",
       1,
       100
     );
   }
-  if (body.fullNameKana !== undefined) {
+  if (body.fullNameKana !== void 0) {
     changes.full_name_kana = optionalString(
       body.fullNameKana,
-      "ふりがな",
+      "\u3075\u308A\u304C\u306A",
       1,
       100
     );
   }
-  if (body.phone !== undefined) {
-    changes.phone = optionalPhone(body.phone, "電話番号");
+  if (body.phone !== void 0) {
+    changes.phone = optionalPhone(body.phone, "\u96FB\u8A71\u756A\u53F7");
   }
-  if (body.transportSupportLevel !== undefined) {
+  if (body.transportSupportLevel !== void 0) {
     changes.transport_support_level = requireEnum(
       body.transportSupportLevel,
-      "移動支援区分",
+      "\u79FB\u52D5\u652F\u63F4\u533A\u5206",
       [
         "independent",
         "supervision",
         "partial_assist",
         "full_assist",
-        "wheelchair",
+        "wheelchair"
       ]
     );
   }
-  if (body.usesWheelchair !== undefined) {
+  if (body.usesWheelchair !== void 0) {
     changes.uses_wheelchair = requireBoolean(
       body.usesWheelchair,
-      "車いす利用"
+      "\u8ECA\u3044\u3059\u5229\u7528"
     );
   }
-  if (body.requiresHandover !== undefined) {
+  if (body.requiresHandover !== void 0) {
     changes.requires_handover = requireBoolean(
       body.requiresHandover,
-      "引渡し確認"
+      "\u5F15\u6E21\u3057\u78BA\u8A8D"
     );
   }
-  if (body.transportNotes !== undefined) {
+  if (body.transportNotes !== void 0) {
     changes.transport_notes = optionalString(
       body.transportNotes,
-      "送迎上の注意",
+      "\u9001\u8FCE\u4E0A\u306E\u6CE8\u610F",
       1,
-      1000
+      1e3
     );
   }
-  if (body.emergencyContactName !== undefined) {
+  if (body.emergencyContactName !== void 0) {
     changes.emergency_contact_name = optionalString(
       body.emergencyContactName,
-      "緊急連絡先氏名",
+      "\u7DCA\u6025\u9023\u7D61\u5148\u6C0F\u540D",
       1,
       100
     );
   }
-  if (body.emergencyContactPhone !== undefined) {
+  if (body.emergencyContactPhone !== void 0) {
     changes.emergency_contact_phone = optionalPhone(
       body.emergencyContactPhone,
-      "緊急連絡先電話番号"
+      "\u7DCA\u6025\u9023\u7D61\u5148\u96FB\u8A71\u756A\u53F7"
     );
   }
-  if (body.isActive !== undefined) {
-    changes.is_active = requireBoolean(body.isActive, "有効状態");
+  if (body.isActive !== void 0) {
+    changes.is_active = requireBoolean(body.isActive, "\u6709\u52B9\u72B6\u614B");
   }
   assertHasChanges(changes);
-
   const params = new URLSearchParams();
   params.set("id", `eq.${riderId}`);
   params.set("facility_id", `eq.${session.facilityId}`);
@@ -2612,7 +2305,7 @@ async function handleRiderUpdate(
     {
       method: "PATCH",
       body: changes,
-      prefer: "return=representation",
+      prefer: "return=representation"
     }
   );
   const rider = Array.isArray(rows) ? rows[0] : null;
@@ -2627,7 +2320,7 @@ async function handleRiderUpdate(
     entityType: "rider",
     entityId: riderId,
     requestId,
-    request,
+    request
   });
   return successResponse(
     { rider: publicRider(rider) },
@@ -2636,27 +2329,21 @@ async function handleRiderUpdate(
     requestId
   );
 }
-
-async function handleGuardianList(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleRiderUpdate, "handleRiderUpdate");
+async function handleGuardianList(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "guardian-list", session);
   const url = new URL(request.url);
   const query = optionalSearchQuery(url.searchParams.get("query"));
   const riderId = optionalUuid(
     url.searchParams.get("riderId"),
-    "利用者ID"
+    "\u5229\u7528\u8005ID"
   );
   let guardianIds = null;
-
   if (riderId) {
     const linkParams = new URLSearchParams();
     linkParams.set("select", "guardian_id");
@@ -2676,7 +2363,6 @@ async function handleGuardianList(
       );
     }
   }
-
   const params = new URLSearchParams();
   params.set(
     "select",
@@ -2707,36 +2393,30 @@ async function handleGuardianList(
   return successResponse(
     {
       guardians: (rows || []).map(publicGuardian),
-      count: Array.isArray(rows) ? rows.length : 0,
+      count: Array.isArray(rows) ? rows.length : 0
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleGuardianCreate(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleGuardianList, "handleGuardianList");
+async function handleGuardianCreate(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "guardian-create", session);
   const body = await readJsonObject(request);
-  const guardianCode = requireCode(body.guardianCode, "家族番号");
-  const fullName = requireString(body.fullName, "家族氏名", 1, 100);
-  const phone = requirePhone(body.phone, "電話番号");
+  const guardianCode = requireCode(body.guardianCode, "\u5BB6\u65CF\u756A\u53F7");
+  const fullName = requireString(body.fullName, "\u5BB6\u65CF\u6C0F\u540D", 1, 100);
+  const phone = requirePhone(body.phone, "\u96FB\u8A71\u756A\u53F7");
   const relationship = optionalString(
     body.relationship,
-    "続柄",
+    "\u7D9A\u67C4",
     1,
     50
   );
-
   return await runIdempotentOperation(
     request,
     env,
@@ -2762,18 +2442,17 @@ async function handleGuardianCreate(
           phone,
           link_status: optionalEnum(
             body.linkStatus,
-            "LINE連携状態",
+            "LINE\u9023\u643A\u72B6\u614B",
             ["pending", "approved", "rejected", "suspended"],
             "pending"
           ),
-          notification_preferences:
-            requireOptionalPlainObject(
-              body.notificationPreferences,
-              "通知設定"
-            ),
-          is_active: optionalBoolean(body.isActive, true, "有効状態"),
+          notification_preferences: requireOptionalPlainObject(
+            body.notificationPreferences,
+            "\u901A\u77E5\u8A2D\u5B9A"
+          ),
+          is_active: optionalBoolean(body.isActive, true, "\u6709\u52B9\u72B6\u614B")
         },
-        prefer: "return=representation",
+        prefer: "return=representation"
       });
       const guardian = Array.isArray(rows) ? rows[0] : null;
       await writeAuditLog(env, {
@@ -2784,82 +2463,73 @@ async function handleGuardianCreate(
         entityType: "guardian",
         entityId: guardian?.id || null,
         requestId,
-        request,
+        request
       });
       return {
         status: 201,
-        payload: { guardian: publicGuardian(guardian) },
+        payload: { guardian: publicGuardian(guardian) }
       };
     }
   );
 }
-
-async function handleGuardianUpdate(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  guardianId
-) {
+__name(handleGuardianCreate, "handleGuardianCreate");
+async function handleGuardianUpdate(request, env, corsOrigin, requestId, guardianId) {
   const session = await requireSession(request, env, [
     "admin",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "guardian-update", session);
   const body = await readJsonObject(request);
   const expectedUpdatedAt = requireIsoTimestamp(
     body.expectedUpdatedAt,
-    "更新前日時"
+    "\u66F4\u65B0\u524D\u65E5\u6642"
   );
   const changes = {};
-  if (body.fullName !== undefined) {
-    changes.full_name = requireString(body.fullName, "家族氏名", 1, 100);
+  if (body.fullName !== void 0) {
+    changes.full_name = requireString(body.fullName, "\u5BB6\u65CF\u6C0F\u540D", 1, 100);
   }
-  if (body.relationship !== undefined) {
+  if (body.relationship !== void 0) {
     changes.relationship = optionalString(
       body.relationship,
-      "続柄",
+      "\u7D9A\u67C4",
       1,
       50
     );
   }
-  if (body.phone !== undefined) {
-    changes.phone = requirePhone(body.phone, "電話番号");
+  if (body.phone !== void 0) {
+    changes.phone = requirePhone(body.phone, "\u96FB\u8A71\u756A\u53F7");
   }
-  if (body.linkStatus !== undefined) {
+  if (body.linkStatus !== void 0) {
     changes.link_status = requireEnum(
       body.linkStatus,
-      "LINE連携状態",
+      "LINE\u9023\u643A\u72B6\u614B",
       ["pending", "approved", "rejected", "suspended"]
     );
   }
-  if (body.notificationPreferences !== undefined) {
+  if (body.notificationPreferences !== void 0) {
     changes.notification_preferences = requirePlainObject(
       body.notificationPreferences,
-      "通知設定"
+      "\u901A\u77E5\u8A2D\u5B9A"
     );
   }
-  if (body.isActive !== undefined) {
-    changes.is_active = requireBoolean(body.isActive, "有効状態");
+  if (body.isActive !== void 0) {
+    changes.is_active = requireBoolean(body.isActive, "\u6709\u52B9\u72B6\u614B");
   }
   if (body.clearLineLink === true) {
     if (session.role !== "admin") {
       throw new AppError(
         403,
         "ADMIN_REQUIRED_FOR_LINE_UNLINK",
-        "LINE連携の解除には管理者ログインが必要です。"
+        "LINE\u9023\u643A\u306E\u89E3\u9664\u306B\u306F\u7BA1\u7406\u8005\u30ED\u30B0\u30A4\u30F3\u304C\u5FC5\u8981\u3067\u3059\u3002"
       );
     }
     changes.line_user_id = null;
     changes.link_status = "pending";
-  } else if (
-    body.clearLineLink !== undefined &&
-    body.clearLineLink !== false
-  ) {
+  } else if (body.clearLineLink !== void 0 && body.clearLineLink !== false) {
     throw new AppError(
       400,
       "INVALID_BOOLEAN",
-      "LINE連携解除の指定が正しくありません。"
+      "LINE\u9023\u643A\u89E3\u9664\u306E\u6307\u5B9A\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002"
     );
   }
   assertHasChanges(changes);
@@ -2876,7 +2546,7 @@ async function handleGuardianUpdate(
     {
       method: "PATCH",
       body: changes,
-      prefer: "return=representation",
+      prefer: "return=representation"
     }
   );
   const guardian = Array.isArray(rows) ? rows[0] : null;
@@ -2891,7 +2561,7 @@ async function handleGuardianUpdate(
     entityType: "guardian",
     entityId: guardianId,
     requestId,
-    request,
+    request
   });
   return successResponse(
     { guardian: publicGuardian(guardian) },
@@ -2900,27 +2570,22 @@ async function handleGuardianUpdate(
     requestId
   );
 }
-
-async function handleGuardianRiderLinkList(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleGuardianUpdate, "handleGuardianUpdate");
+async function handleGuardianRiderLinkList(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "guardian-link-list", session);
   const url = new URL(request.url);
   const guardianId = optionalUuid(
     url.searchParams.get("guardianId"),
-    "家族ID"
+    "\u5BB6\u65CFID"
   );
   const riderId = optionalUuid(
     url.searchParams.get("riderId"),
-    "利用者ID"
+    "\u5229\u7528\u8005ID"
   );
   const params = new URLSearchParams();
   params.set(
@@ -2943,28 +2608,23 @@ async function handleGuardianRiderLinkList(
   return successResponse(
     {
       links: (rows || []).map(publicGuardianLink),
-      count: Array.isArray(rows) ? rows.length : 0,
+      count: Array.isArray(rows) ? rows.length : 0
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleGuardianRiderLinkCreate(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleGuardianRiderLinkList, "handleGuardianRiderLinkList");
+async function handleGuardianRiderLinkCreate(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "guardian-link-create", session);
   const body = await readJsonObject(request);
-  const guardianId = requireUuid(body.guardianId, "家族ID");
-  const riderId = requireUuid(body.riderId, "利用者ID");
+  const guardianId = requireUuid(body.guardianId, "\u5BB6\u65CFID");
+  const riderId = requireUuid(body.riderId, "\u5229\u7528\u8005ID");
   const [guardianRows] = await Promise.all([
     fetchRowsByIds(
       env,
@@ -2973,13 +2633,13 @@ async function handleGuardianRiderLinkCreate(
       [guardianId],
       "id"
     ),
-    findRiderById(env, session.facilityId, riderId),
+    findRiderById(env, session.facilityId, riderId)
   ]);
   if (!guardianRows[0]) {
     throw new AppError(
       404,
       "GUARDIAN_NOT_FOUND",
-      "対象の家族情報が見つかりません。"
+      "\u5BFE\u8C61\u306E\u5BB6\u65CF\u60C5\u5831\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002"
     );
   }
   return await runIdempotentOperation(
@@ -3003,22 +2663,22 @@ async function handleGuardianRiderLinkCreate(
             is_primary: optionalBoolean(
               body.isPrimary,
               false,
-              "主連絡先"
+              "\u4E3B\u9023\u7D61\u5148"
             ),
             can_view_schedule: optionalBoolean(
               body.canViewSchedule,
               true,
-              "予定閲覧"
+              "\u4E88\u5B9A\u95B2\u89A7"
             ),
             can_request_change: optionalBoolean(
               body.canRequestChange,
               true,
-              "変更依頼"
+              "\u5909\u66F4\u4F9D\u983C"
             ),
-            approved_at: new Date().toISOString(),
-            approved_by_staff_id: session.actorId,
+            approved_at: (/* @__PURE__ */ new Date()).toISOString(),
+            approved_by_staff_id: session.actorId
           },
-          prefer: "return=representation",
+          prefer: "return=representation"
         }
       );
       const link = Array.isArray(rows) ? rows[0] : null;
@@ -3030,34 +2690,29 @@ async function handleGuardianRiderLinkCreate(
         entityType: "guardian_rider_link",
         entityId: link?.id || null,
         requestId,
-        request,
+        request
       });
       return {
         status: 201,
-        payload: { link: publicGuardianLink(link) },
+        payload: { link: publicGuardianLink(link) }
       };
     }
   );
 }
-
-async function handleLocationList(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleGuardianRiderLinkCreate, "handleGuardianRiderLinkCreate");
+async function handleLocationList(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
     "driver",
     "attendant",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "location-list", session);
   const url = new URL(request.url);
   const riderId = optionalUuid(
     url.searchParams.get("riderId"),
-    "利用者ID"
+    "\u5229\u7528\u8005ID"
   );
   const params = new URLSearchParams();
   params.set(
@@ -3078,60 +2733,54 @@ async function handleLocationList(
   return successResponse(
     {
       locations: (rows || []).map(publicLocation),
-      count: Array.isArray(rows) ? rows.length : 0,
+      count: Array.isArray(rows) ? rows.length : 0
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleLocationCreate(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleLocationList, "handleLocationList");
+async function handleLocationCreate(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "location-create", session);
   const body = await readJsonObject(request);
   const locationType = requireEnum(
     body.locationType,
-    "場所区分",
+    "\u5834\u6240\u533A\u5206",
     ["home", "school", "facility", "other"]
   );
-  const riderId = optionalUuid(body.riderId, "利用者ID");
+  const riderId = optionalUuid(body.riderId, "\u5229\u7528\u8005ID");
   if (locationType === "facility" && riderId) {
     throw new AppError(
       400,
       "FACILITY_LOCATION_OWNER",
-      "施設共通の場所には利用者を指定できません。"
+      "\u65BD\u8A2D\u5171\u901A\u306E\u5834\u6240\u306B\u306F\u5229\u7528\u8005\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093\u3002"
     );
   }
   if (locationType !== "facility" && !riderId) {
     throw new AppError(
       400,
       "RIDER_REQUIRED",
-      "利用者の乗降場所には利用者を指定してください。"
+      "\u5229\u7528\u8005\u306E\u4E57\u964D\u5834\u6240\u306B\u306F\u5229\u7528\u8005\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
   const locationName = requireString(
     body.locationName,
-    "場所名",
+    "\u5834\u6240\u540D",
     1,
     100
   );
   const addressLine1 = requireString(
     body.addressLine1,
-    "住所",
+    "\u4F4F\u6240",
     1,
     250
   );
-
   return await runIdempotentOperation(
     request,
     env,
@@ -3150,48 +2799,48 @@ async function handleLocationCreate(
           location_name: locationName,
           postal_code: optionalString(
             body.postalCode,
-            "郵便番号",
+            "\u90F5\u4FBF\u756A\u53F7",
             1,
             20
           ),
           address_line1: addressLine1,
           address_line2: optionalString(
             body.addressLine2,
-            "建物名等",
+            "\u5EFA\u7269\u540D\u7B49",
             1,
             250
           ),
           latitude: optionalNumber(
             body.latitude,
-            "緯度",
+            "\u7DEF\u5EA6",
             -90,
             90
           ),
           longitude: optionalNumber(
             body.longitude,
-            "経度",
+            "\u7D4C\u5EA6",
             -180,
             180
           ),
           access_notes: optionalString(
             body.accessNotes,
-            "乗降時の注意",
+            "\u4E57\u964D\u6642\u306E\u6CE8\u610F",
             1,
-            1000
+            1e3
           ),
           is_default_pickup: optionalBoolean(
             body.isDefaultPickup,
             false,
-            "標準乗車場所"
+            "\u6A19\u6E96\u4E57\u8ECA\u5834\u6240"
           ),
           is_default_dropoff: optionalBoolean(
             body.isDefaultDropoff,
             false,
-            "標準降車場所"
+            "\u6A19\u6E96\u964D\u8ECA\u5834\u6240"
           ),
-          is_active: optionalBoolean(body.isActive, true, "有効状態"),
+          is_active: optionalBoolean(body.isActive, true, "\u6709\u52B9\u72B6\u614B")
         },
-        prefer: "return=representation",
+        prefer: "return=representation"
       });
       const location = Array.isArray(rows) ? rows[0] : null;
       await writeAuditLog(env, {
@@ -3202,80 +2851,71 @@ async function handleLocationCreate(
         entityType: "location",
         entityId: location?.id || null,
         requestId,
-        request,
+        request
       });
       return {
         status: 201,
-        payload: { location: publicLocation(location) },
+        payload: { location: publicLocation(location) }
       };
     }
   );
 }
-
-async function handleLocationUpdate(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  locationId
-) {
+__name(handleLocationCreate, "handleLocationCreate");
+async function handleLocationUpdate(request, env, corsOrigin, requestId, locationId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "location-update", session);
   const body = await readJsonObject(request);
   const expectedUpdatedAt = requireIsoTimestamp(
     body.expectedUpdatedAt,
-    "更新前日時"
+    "\u66F4\u65B0\u524D\u65E5\u6642"
   );
   const changes = {};
   const mappings = [
-    ["locationName", "location_name", "場所名", 1, 100],
-    ["postalCode", "postal_code", "郵便番号", 1, 20],
-    ["addressLine1", "address_line1", "住所", 1, 250],
-    ["addressLine2", "address_line2", "建物名等", 1, 250],
-    ["accessNotes", "access_notes", "乗降時の注意", 1, 1000],
+    ["locationName", "location_name", "\u5834\u6240\u540D", 1, 100],
+    ["postalCode", "postal_code", "\u90F5\u4FBF\u756A\u53F7", 1, 20],
+    ["addressLine1", "address_line1", "\u4F4F\u6240", 1, 250],
+    ["addressLine2", "address_line2", "\u5EFA\u7269\u540D\u7B49", 1, 250],
+    ["accessNotes", "access_notes", "\u4E57\u964D\u6642\u306E\u6CE8\u610F", 1, 1e3]
   ];
   for (const [input, column, label, min, max] of mappings) {
-    if (body[input] !== undefined) {
-      changes[column] =
-        input === "locationName" || input === "addressLine1"
-          ? requireString(body[input], label, min, max)
-          : optionalString(body[input], label, min, max);
+    if (body[input] !== void 0) {
+      changes[column] = input === "locationName" || input === "addressLine1" ? requireString(body[input], label, min, max) : optionalString(body[input], label, min, max);
     }
   }
-  if (body.latitude !== undefined) {
+  if (body.latitude !== void 0) {
     changes.latitude = optionalNumber(
       body.latitude,
-      "緯度",
+      "\u7DEF\u5EA6",
       -90,
       90
     );
   }
-  if (body.longitude !== undefined) {
+  if (body.longitude !== void 0) {
     changes.longitude = optionalNumber(
       body.longitude,
-      "経度",
+      "\u7D4C\u5EA6",
       -180,
       180
     );
   }
-  if (body.isDefaultPickup !== undefined) {
+  if (body.isDefaultPickup !== void 0) {
     changes.is_default_pickup = requireBoolean(
       body.isDefaultPickup,
-      "標準乗車場所"
+      "\u6A19\u6E96\u4E57\u8ECA\u5834\u6240"
     );
   }
-  if (body.isDefaultDropoff !== undefined) {
+  if (body.isDefaultDropoff !== void 0) {
     changes.is_default_dropoff = requireBoolean(
       body.isDefaultDropoff,
-      "標準降車場所"
+      "\u6A19\u6E96\u964D\u8ECA\u5834\u6240"
     );
   }
-  if (body.isActive !== undefined) {
-    changes.is_active = requireBoolean(body.isActive, "有効状態");
+  if (body.isActive !== void 0) {
+    changes.is_active = requireBoolean(body.isActive, "\u6709\u52B9\u72B6\u614B");
   }
   assertHasChanges(changes);
   const params = new URLSearchParams();
@@ -3288,7 +2928,7 @@ async function handleLocationUpdate(
     {
       method: "PATCH",
       body: changes,
-      prefer: "return=representation",
+      prefer: "return=representation"
     }
   );
   const location = Array.isArray(rows) ? rows[0] : null;
@@ -3303,7 +2943,7 @@ async function handleLocationUpdate(
     entityType: "location",
     entityId: locationId,
     requestId,
-    request,
+    request
   });
   return successResponse(
     { location: publicLocation(location) },
@@ -3312,31 +2952,23 @@ async function handleLocationUpdate(
     requestId
   );
 }
-
-async function handleRegularScheduleList(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleLocationUpdate, "handleLocationUpdate");
+async function handleRegularScheduleList(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
     "driver",
     "attendant",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "schedule-list", session);
   const url = new URL(request.url);
   const riderId = optionalUuid(
     url.searchParams.get("riderId"),
-    "利用者ID"
+    "\u5229\u7528\u8005ID"
   );
   const dayOfWeekValue = url.searchParams.get("dayOfWeek");
-  const dayOfWeek =
-    dayOfWeekValue === null
-      ? null
-      : requireInteger(Number(dayOfWeekValue), "曜日", 0, 6);
+  const dayOfWeek = dayOfWeekValue === null ? null : requireInteger(Number(dayOfWeekValue), "\u66DC\u65E5", 0, 6);
   const params = new URLSearchParams();
   params.set(
     "select",
@@ -3358,61 +2990,56 @@ async function handleRegularScheduleList(
   return successResponse(
     {
       regularSchedules: (rows || []).map(publicRegularSchedule),
-      count: Array.isArray(rows) ? rows.length : 0,
+      count: Array.isArray(rows) ? rows.length : 0
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleRegularScheduleCreate(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleRegularScheduleList, "handleRegularScheduleList");
+async function handleRegularScheduleCreate(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "schedule-create", session);
   const body = await readJsonObject(request);
   const payload = {
     facility_id: session.facilityId,
-    rider_id: requireUuid(body.riderId, "利用者ID"),
-    day_of_week: requireInteger(body.dayOfWeek, "曜日", 0, 6),
+    rider_id: requireUuid(body.riderId, "\u5229\u7528\u8005ID"),
+    day_of_week: requireInteger(body.dayOfWeek, "\u66DC\u65E5", 0, 6),
     service_type: requireEnum(
       body.serviceType,
-      "送迎区分",
+      "\u9001\u8FCE\u533A\u5206",
       ["pickup", "dropoff", "transfer"]
     ),
     route_group_code: requireCode(
       body.routeGroupCode || "A",
-      "ルートコード",
+      "\u30EB\u30FC\u30C8\u30B3\u30FC\u30C9",
       30
     ),
     pickup_location_id: requireUuid(
       body.pickupLocationId,
-      "乗車場所ID"
+      "\u4E57\u8ECA\u5834\u6240ID"
     ),
     dropoff_location_id: requireUuid(
       body.dropoffLocationId,
-      "降車場所ID"
+      "\u964D\u8ECA\u5834\u6240ID"
     ),
     scheduled_pickup_time: requireTime(
       body.scheduledPickupTime,
-      "乗車予定時刻"
+      "\u4E57\u8ECA\u4E88\u5B9A\u6642\u523B"
     ),
     scheduled_dropoff_time: requireTime(
       body.scheduledDropoffTime,
-      "降車予定時刻"
+      "\u964D\u8ECA\u4E88\u5B9A\u6642\u523B"
     ),
-    effective_from: requireDate(body.effectiveFrom, "適用開始日"),
-    effective_to: optionalDate(body.effectiveTo, "適用終了日"),
-    notes: optionalString(body.notes, "備考", 1, 1000),
-    is_active: optionalBoolean(body.isActive, true, "有効状態"),
+    effective_from: requireDate(body.effectiveFrom, "\u9069\u7528\u958B\u59CB\u65E5"),
+    effective_to: optionalDate(body.effectiveTo, "\u9069\u7528\u7D42\u4E86\u65E5"),
+    notes: optionalString(body.notes, "\u5099\u8003", 1, 1e3),
+    is_active: optionalBoolean(body.isActive, true, "\u6709\u52B9\u72B6\u614B")
   };
   await assertRegularScheduleRules(
     env,
@@ -3422,7 +3049,6 @@ async function handleRegularScheduleCreate(
     payload.effective_from,
     payload.effective_to
   );
-
   return await runIdempotentOperation(
     request,
     env,
@@ -3438,7 +3064,7 @@ async function handleRegularScheduleCreate(
         {
           method: "POST",
           body: payload,
-          prefer: "return=representation",
+          prefer: "return=representation"
         }
       );
       const schedule = Array.isArray(rows) ? rows[0] : null;
@@ -3450,95 +3076,88 @@ async function handleRegularScheduleCreate(
         entityType: "regular_schedule",
         entityId: schedule?.id || null,
         requestId,
-        request,
+        request
       });
       return {
         status: 201,
         payload: {
-          regularSchedule: publicRegularSchedule(schedule),
-        },
+          regularSchedule: publicRegularSchedule(schedule)
+        }
       };
     }
   );
 }
-
-async function handleRegularScheduleUpdate(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  scheduleId
-) {
+__name(handleRegularScheduleCreate, "handleRegularScheduleCreate");
+async function handleRegularScheduleUpdate(request, env, corsOrigin, requestId, scheduleId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "schedule-update", session);
   const body = await readJsonObject(request);
   const expectedUpdatedAt = requireIsoTimestamp(
     body.expectedUpdatedAt,
-    "更新前日時"
+    "\u66F4\u65B0\u524D\u65E5\u6642"
   );
   const changes = {};
   const uuidFields = [
-    ["pickupLocationId", "pickup_location_id", "乗車場所ID"],
-    ["dropoffLocationId", "dropoff_location_id", "降車場所ID"],
+    ["pickupLocationId", "pickup_location_id", "\u4E57\u8ECA\u5834\u6240ID"],
+    ["dropoffLocationId", "dropoff_location_id", "\u964D\u8ECA\u5834\u6240ID"]
   ];
   for (const [input, column, label] of uuidFields) {
-    if (body[input] !== undefined) {
+    if (body[input] !== void 0) {
       changes[column] = requireUuid(body[input], label);
     }
   }
-  if (body.dayOfWeek !== undefined) {
-    changes.day_of_week = requireInteger(body.dayOfWeek, "曜日", 0, 6);
+  if (body.dayOfWeek !== void 0) {
+    changes.day_of_week = requireInteger(body.dayOfWeek, "\u66DC\u65E5", 0, 6);
   }
-  if (body.serviceType !== undefined) {
+  if (body.serviceType !== void 0) {
     changes.service_type = requireEnum(
       body.serviceType,
-      "送迎区分",
+      "\u9001\u8FCE\u533A\u5206",
       ["pickup", "dropoff", "transfer"]
     );
   }
-  if (body.routeGroupCode !== undefined) {
+  if (body.routeGroupCode !== void 0) {
     changes.route_group_code = requireCode(
       body.routeGroupCode,
-      "ルートコード",
+      "\u30EB\u30FC\u30C8\u30B3\u30FC\u30C9",
       30
     );
   }
-  if (body.scheduledPickupTime !== undefined) {
+  if (body.scheduledPickupTime !== void 0) {
     changes.scheduled_pickup_time = requireTime(
       body.scheduledPickupTime,
-      "乗車予定時刻"
+      "\u4E57\u8ECA\u4E88\u5B9A\u6642\u523B"
     );
   }
-  if (body.scheduledDropoffTime !== undefined) {
+  if (body.scheduledDropoffTime !== void 0) {
     changes.scheduled_dropoff_time = requireTime(
       body.scheduledDropoffTime,
-      "降車予定時刻"
+      "\u964D\u8ECA\u4E88\u5B9A\u6642\u523B"
     );
   }
-  if (body.effectiveFrom !== undefined) {
+  if (body.effectiveFrom !== void 0) {
     changes.effective_from = requireDate(
       body.effectiveFrom,
-      "適用開始日"
+      "\u9069\u7528\u958B\u59CB\u65E5"
     );
   }
-  if (body.effectiveTo !== undefined) {
+  if (body.effectiveTo !== void 0) {
     changes.effective_to = optionalDate(
       body.effectiveTo,
-      "適用終了日"
+      "\u9069\u7528\u7D42\u4E86\u65E5"
     );
   }
-  if (body.notes !== undefined) {
-    changes.notes = optionalString(body.notes, "備考", 1, 1000);
+  if (body.notes !== void 0) {
+    changes.notes = optionalString(body.notes, "\u5099\u8003", 1, 1e3);
   }
-  if (body.isActive !== undefined) {
-    changes.is_active = requireBoolean(body.isActive, "有効状態");
+  if (body.isActive !== void 0) {
+    changes.is_active = requireBoolean(body.isActive, "\u6709\u52B9\u72B6\u614B");
   }
   assertHasChanges(changes);
-
   const currentParams = new URLSearchParams();
   currentParams.set(
     "select",
@@ -3556,22 +3175,17 @@ async function handleRegularScheduleUpdate(
     throw new AppError(
       404,
       "REGULAR_SCHEDULE_NOT_FOUND",
-      "対象の定期送迎予定が見つかりません。"
+      "\u5BFE\u8C61\u306E\u5B9A\u671F\u9001\u8FCE\u4E88\u5B9A\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002"
     );
   }
   await assertRegularScheduleRules(
     env,
     session.facilityId,
-    changes.scheduled_pickup_time ??
-      current.scheduled_pickup_time,
-    changes.scheduled_dropoff_time ??
-      current.scheduled_dropoff_time,
+    changes.scheduled_pickup_time ?? current.scheduled_pickup_time,
+    changes.scheduled_dropoff_time ?? current.scheduled_dropoff_time,
     changes.effective_from ?? current.effective_from,
-    changes.effective_to !== undefined
-      ? changes.effective_to
-      : current.effective_to
+    changes.effective_to !== void 0 ? changes.effective_to : current.effective_to
   );
-
   const params = new URLSearchParams();
   params.set("id", `eq.${scheduleId}`);
   params.set("facility_id", `eq.${session.facilityId}`);
@@ -3582,7 +3196,7 @@ async function handleRegularScheduleUpdate(
     {
       method: "PATCH",
       body: changes,
-      prefer: "return=representation",
+      prefer: "return=representation"
     }
   );
   const schedule = Array.isArray(rows) ? rows[0] : null;
@@ -3597,7 +3211,7 @@ async function handleRegularScheduleUpdate(
     entityType: "regular_schedule",
     entityId: scheduleId,
     requestId,
-    request,
+    request
   });
   return successResponse(
     { regularSchedule: publicRegularSchedule(schedule) },
@@ -3606,25 +3220,20 @@ async function handleRegularScheduleUpdate(
     requestId
   );
 }
-
-async function handleRunList(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleRegularScheduleUpdate, "handleRegularScheduleUpdate");
+async function handleRunList(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
     "driver",
     "attendant",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "run-list", session);
   const url = new URL(request.url);
   const serviceDate = requireDate(
     url.searchParams.get("serviceDate"),
-    "送迎日"
+    "\u9001\u8FCE\u65E5"
   );
   const runs = await loadRunsForDate(
     env,
@@ -3636,27 +3245,21 @@ async function handleRunList(
     {
       serviceDate,
       runs,
-      count: runs.length,
+      count: runs.length
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleRunDetail(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  runId
-) {
+__name(handleRunList, "handleRunList");
+async function handleRunDetail(request, env, corsOrigin, requestId, runId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
     "driver",
     "attendant",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "run-detail", session);
   await assertRunAccess(env, session, runId);
@@ -3672,23 +3275,17 @@ async function handleRunDetail(
     requestId
   );
 }
-
-async function handleRunGenerate(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleRunDetail, "handleRunDetail");
+async function handleRunGenerate(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
-    "dispatcher",
+    "dispatcher"
   ]);
   await enforceRateLimit(request, env, "run-generate", session);
   const actorStaffId = requireStaffActor(session);
   const body = await readJsonObject(request);
-  const serviceDate = requireDate(body.serviceDate, "送迎日");
-  assertNotPastJstDate(serviceDate, "過去日の送迎便は生成できません。");
-
+  const serviceDate = requireDate(body.serviceDate, "\u9001\u8FCE\u65E5");
+  assertNotPastJstDate(serviceDate, "\u904E\u53BB\u65E5\u306E\u9001\u8FCE\u4FBF\u306F\u751F\u6210\u3067\u304D\u307E\u305B\u3093\u3002");
   return await runIdempotentOperation(
     request,
     env,
@@ -3704,7 +3301,7 @@ async function handleRunGenerate(
         {
           p_facility_id: session.facilityId,
           p_service_date: serviceDate,
-          p_actor_staff_id: actorStaffId,
+          p_actor_staff_id: actorStaffId
         }
       );
       const runs = await loadRunsForDate(
@@ -3718,65 +3315,59 @@ async function handleRunGenerate(
         payload: {
           generated,
           serviceDate,
-          runs,
-        },
+          runs
+        }
       };
     }
   );
 }
-
-async function handleRunUpdate(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  runId
-) {
+__name(handleRunGenerate, "handleRunGenerate");
+async function handleRunUpdate(request, env, corsOrigin, requestId, runId) {
   const session = await requireSession(request, env, [
     "admin",
-    "dispatcher",
+    "dispatcher"
   ]);
   await enforceRateLimit(request, env, "run-update", session);
   const body = await readJsonObject(request);
   const expectedVersion = requireInteger(
     body.expectedVersion,
-    "更新前バージョン",
+    "\u66F4\u65B0\u524D\u30D0\u30FC\u30B8\u30E7\u30F3",
     1,
     2147483646
   );
   const changes = {
-    version: expectedVersion + 1,
+    version: expectedVersion + 1
   };
-  if (body.vehicleId !== undefined) {
-    changes.vehicle_id = optionalUuid(body.vehicleId, "車両ID");
+  if (body.vehicleId !== void 0) {
+    changes.vehicle_id = optionalUuid(body.vehicleId, "\u8ECA\u4E21ID");
   }
-  if (body.runStatus !== undefined) {
+  if (body.runStatus !== void 0) {
     changes.run_status = requireEnum(
       body.runStatus,
-      "運行状態",
+      "\u904B\u884C\u72B6\u614B",
       ["planned", "ready", "in_progress", "completed", "cancelled"]
     );
   }
-  if (body.scheduledStartAt !== undefined) {
+  if (body.scheduledStartAt !== void 0) {
     changes.scheduled_start_at = requireIsoTimestamp(
       body.scheduledStartAt,
-      "開始予定日時"
+      "\u958B\u59CB\u4E88\u5B9A\u65E5\u6642"
     );
   }
-  if (body.scheduledEndAt !== undefined) {
+  if (body.scheduledEndAt !== void 0) {
     changes.scheduled_end_at = requireIsoTimestamp(
       body.scheduledEndAt,
-      "終了予定日時"
+      "\u7D42\u4E86\u4E88\u5B9A\u65E5\u6642"
     );
   }
-  if (body.notes !== undefined) {
-    changes.notes = optionalString(body.notes, "備考", 1, 2000);
+  if (body.notes !== void 0) {
+    changes.notes = optionalString(body.notes, "\u5099\u8003", 1, 2e3);
   }
   if (Object.keys(changes).length === 1) {
     throw new AppError(
       400,
       "NO_CHANGES",
-      "変更する内容を入力してください。"
+      "\u5909\u66F4\u3059\u308B\u5185\u5BB9\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
   const params = new URLSearchParams();
@@ -3789,7 +3380,7 @@ async function handleRunUpdate(
     {
       method: "PATCH",
       body: changes,
-      prefer: "return=representation",
+      prefer: "return=representation"
     }
   );
   const row = Array.isArray(rows) ? rows[0] : null;
@@ -3804,7 +3395,7 @@ async function handleRunUpdate(
     entityType: "run",
     entityId: runId,
     requestId,
-    request,
+    request
   });
   const run = await loadRunDetail(
     env,
@@ -3818,24 +3409,18 @@ async function handleRunUpdate(
     requestId
   );
 }
-
-async function handleRunStaffAssign(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  runId
-) {
+__name(handleRunUpdate, "handleRunUpdate");
+async function handleRunStaffAssign(request, env, corsOrigin, requestId, runId) {
   const session = await requireSession(request, env, [
     "admin",
-    "dispatcher",
+    "dispatcher"
   ]);
   await enforceRateLimit(request, env, "run-staff-assign", session);
   const body = await readJsonObject(request);
-  const staffId = requireUuid(body.staffId, "スタッフID");
+  const staffId = requireUuid(body.staffId, "\u30B9\u30BF\u30C3\u30D5ID");
   const duty = requireEnum(
     body.duty,
-    "担当区分",
+    "\u62C5\u5F53\u533A\u5206",
     ["driver", "attendant"]
   );
   return await runIdempotentOperation(
@@ -3853,9 +3438,9 @@ async function handleRunStaffAssign(
           facility_id: session.facilityId,
           run_id: runId,
           staff_id: staffId,
-          duty,
+          duty
         },
-        prefer: "return=representation",
+        prefer: "return=representation"
       });
       const assignment = Array.isArray(rows) ? rows[0] : null;
       await writeAuditLog(env, {
@@ -3866,7 +3451,7 @@ async function handleRunStaffAssign(
         entityType: "run",
         entityId: runId,
         requestId,
-        request,
+        request
       });
       return {
         status: 201,
@@ -3874,31 +3459,25 @@ async function handleRunStaffAssign(
           assignment: {
             runId: assignment?.run_id || runId,
             staffId: assignment?.staff_id || staffId,
-            duty: assignment?.duty || duty,
-          },
-        },
+            duty: assignment?.duty || duty
+          }
+        }
       };
     }
   );
 }
-
-async function handleRunStaffRemove(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  runId
-) {
+__name(handleRunStaffAssign, "handleRunStaffAssign");
+async function handleRunStaffRemove(request, env, corsOrigin, requestId, runId) {
   const session = await requireSession(request, env, [
     "admin",
-    "dispatcher",
+    "dispatcher"
   ]);
   await enforceRateLimit(request, env, "run-staff-remove", session);
   const body = await readJsonObject(request);
-  const staffId = requireUuid(body.staffId, "スタッフID");
+  const staffId = requireUuid(body.staffId, "\u30B9\u30BF\u30C3\u30D5ID");
   const duty = requireEnum(
     body.duty,
-    "担当区分",
+    "\u62C5\u5F53\u533A\u5206",
     ["driver", "attendant"]
   );
   return await runIdempotentOperation(
@@ -3920,14 +3499,14 @@ async function handleRunStaffRemove(
         `shuttle_run_staff?${params.toString()}`,
         {
           method: "DELETE",
-          prefer: "return=representation",
+          prefer: "return=representation"
         }
       );
       if (!Array.isArray(rows) || rows.length === 0) {
         throw new AppError(
           404,
           "ASSIGNMENT_NOT_FOUND",
-          "解除する担当割当が見つかりません。"
+          "\u89E3\u9664\u3059\u308B\u62C5\u5F53\u5272\u5F53\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002"
         );
       }
       await writeAuditLog(env, {
@@ -3938,7 +3517,7 @@ async function handleRunStaffRemove(
         entityType: "run",
         entityId: runId,
         requestId,
-        request,
+        request
       });
       return {
         status: 200,
@@ -3946,32 +3525,26 @@ async function handleRunStaffRemove(
           removed: true,
           runId,
           staffId,
-          duty,
-        },
+          duty
+        }
       };
     }
   );
 }
-
-async function handleRideEvent(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  stopId
-) {
+__name(handleRunStaffRemove, "handleRunStaffRemove");
+async function handleRideEvent(request, env, corsOrigin, requestId, stopId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
     "driver",
-    "attendant",
+    "attendant"
   ]);
   await enforceRateLimit(request, env, "ride-event", session);
   const actorStaffId = requireStaffActor(session);
   const body = await readJsonObject(request);
   const eventType = requireEnum(
     body.eventType,
-    "送迎イベント",
+    "\u9001\u8FCE\u30A4\u30D9\u30F3\u30C8",
     [
       "confirm",
       "en_route",
@@ -3980,7 +3553,7 @@ async function handleRideEvent(
       "arrived",
       "handed_over",
       "completed",
-      "cancelled",
+      "cancelled"
     ]
   );
   const idempotencyKey = requireIdempotencyKey(request, body);
@@ -3992,8 +3565,8 @@ async function handleRideEvent(
       p_event_type: eventType,
       p_actor_staff_id: actorStaffId,
       p_idempotency_key: idempotencyKey,
-      p_event_at: optionalIsoTimestamp(body.eventAt, "実施日時"),
-      p_notes: optionalString(body.notes, "備考", 1, 1000),
+      p_event_at: optionalIsoTimestamp(body.eventAt, "\u5B9F\u65BD\u65E5\u6642"),
+      p_notes: optionalString(body.notes, "\u5099\u8003", 1, 1e3)
     }
   );
   return successResponse(
@@ -4003,24 +3576,18 @@ async function handleRideEvent(
     requestId
   );
 }
-
-async function handleStopStatusCorrection(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  stopId
-) {
+__name(handleRideEvent, "handleRideEvent");
+async function handleStopStatusCorrection(request, env, corsOrigin, requestId, stopId) {
   const session = await requireSession(request, env, [
     "admin",
-    "dispatcher",
+    "dispatcher"
   ]);
   await enforceRateLimit(request, env, "stop-correction", session);
   const actorStaffId = requireStaffActor(session);
   const body = await readJsonObject(request);
   const correctedStatus = requireEnum(
     body.correctedStatus,
-    "訂正後状態",
+    "\u8A02\u6B63\u5F8C\u72B6\u614B",
     [
       "planned",
       "confirmed",
@@ -4030,10 +3597,10 @@ async function handleStopStatusCorrection(
       "arrived",
       "handed_over",
       "completed",
-      "cancelled",
+      "cancelled"
     ]
   );
-  const reason = requireString(body.reason, "訂正理由", 5, 1000);
+  const reason = requireString(body.reason, "\u8A02\u6B63\u7406\u7531", 5, 1e3);
   const result = await supabaseRpc(
     env,
     "shuttle_admin_correct_stop_status",
@@ -4041,7 +3608,7 @@ async function handleStopStatusCorrection(
       p_stop_id: stopId,
       p_corrected_status: correctedStatus,
       p_actor_staff_id: actorStaffId,
-      p_reason: reason,
+      p_reason: reason
     }
   );
   return successResponse(
@@ -4051,30 +3618,25 @@ async function handleStopStatusCorrection(
     requestId
   );
 }
-
-async function handleChangeRequestList(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleStopStatusCorrection, "handleStopStatusCorrection");
+async function handleChangeRequestList(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
     "reception",
-    "guardian",
+    "guardian"
   ]);
   await enforceRateLimit(request, env, "change-request-list", session);
   const url = new URL(request.url);
   const status = optionalEnum(
     url.searchParams.get("status"),
-    "依頼状態",
+    "\u4F9D\u983C\u72B6\u614B",
     ["pending", "approved", "rejected", "cancelled"],
     null
   );
   const serviceDate = optionalDate(
     url.searchParams.get("serviceDate"),
-    "送迎日"
+    "\u9001\u8FCE\u65E5"
   );
   const params = new URLSearchParams();
   params.set(
@@ -4100,50 +3662,45 @@ async function handleChangeRequestList(
   return successResponse(
     {
       changeRequests: (rows || []).map(publicChangeRequest),
-      count: Array.isArray(rows) ? rows.length : 0,
+      count: Array.isArray(rows) ? rows.length : 0
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function handleChangeRequestCreate(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleChangeRequestList, "handleChangeRequestList");
+async function handleChangeRequestCreate(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
     "reception",
-    "guardian",
+    "guardian"
   ]);
   await enforceRateLimit(request, env, "change-request-create", session);
   const body = await readJsonObject(request);
-  const riderId = requireUuid(body.riderId, "利用者ID");
-  const serviceDate = requireDate(body.serviceDate, "送迎日");
+  const riderId = requireUuid(body.riderId, "\u5229\u7528\u8005ID");
+  const serviceDate = requireDate(body.serviceDate, "\u9001\u8FCE\u65E5");
   assertNotPastJstDate(
     serviceDate,
-    "過去日の送迎変更は受け付けできません。"
+    "\u904E\u53BB\u65E5\u306E\u9001\u8FCE\u5909\u66F4\u306F\u53D7\u3051\u4ED8\u3051\u3067\u304D\u307E\u305B\u3093\u3002"
   );
   const requestType = requireEnum(
     body.requestType,
-    "依頼種別",
+    "\u4F9D\u983C\u7A2E\u5225",
     [
       "absence",
       "time_change",
       "location_change",
       "one_way",
       "temporary_use",
-      "other",
+      "other"
     ]
   );
   const requestedChanges = validateRequestedChanges(
     requestType,
     body.requestedChanges,
-    "変更内容"
+    "\u5909\u66F4\u5185\u5BB9"
   );
   const idempotencyKey = requireIdempotencyKey(request, body);
   const isGuardian = session.role === "guardian";
@@ -4156,7 +3713,6 @@ async function handleChangeRequestCreate(
     );
   }
   const actorStaffId = isGuardian ? null : requireStaffActor(session);
-
   return await runIdempotentOperation(
     request,
     env,
@@ -4180,9 +3736,9 @@ async function handleChangeRequestCreate(
             request_type: requestType,
             requested_changes: requestedChanges,
             request_status: "pending",
-            idempotency_key: idempotencyKey,
+            idempotency_key: idempotencyKey
           },
-          prefer: "return=representation",
+          prefer: "return=representation"
         }
       );
       const changeRequest = Array.isArray(rows) ? rows[0] : null;
@@ -4194,46 +3750,40 @@ async function handleChangeRequestCreate(
         entityType: "change_request",
         entityId: changeRequest?.id || null,
         requestId,
-        request,
+        request
       });
       return {
         status: 201,
         payload: {
-          changeRequest: publicChangeRequest(changeRequest),
-        },
+          changeRequest: publicChangeRequest(changeRequest)
+        }
       };
     }
   );
 }
-
-async function handleChangeRequestReview(
-  request,
-  env,
-  corsOrigin,
-  requestId,
-  changeRequestId
-) {
+__name(handleChangeRequestCreate, "handleChangeRequestCreate");
+async function handleChangeRequestReview(request, env, corsOrigin, requestId, changeRequestId) {
   const session = await requireSession(request, env, [
     "admin",
-    "dispatcher",
+    "dispatcher"
   ]);
   await enforceRateLimit(request, env, "change-request-review", session);
   const actorStaffId = requireStaffActor(session);
   const body = await readJsonObject(request);
   const decision = requireEnum(
     body.decision,
-    "確認結果",
+    "\u78BA\u8A8D\u7D50\u679C",
     ["approved", "rejected"]
   );
   const expectedUpdatedAt = requireIsoTimestamp(
     body.expectedUpdatedAt,
-    "更新前日時"
+    "\u66F4\u65B0\u524D\u65E5\u6642"
   );
   const reviewNotes = optionalString(
     body.reviewNotes,
-    "確認メモ",
+    "\u78BA\u8A8D\u30E1\u30E2",
     1,
-    1000
+    1e3
   );
   return await runIdempotentOperation(
     request,
@@ -4257,10 +3807,10 @@ async function handleChangeRequestReview(
           body: {
             request_status: decision,
             reviewed_by_staff_id: actorStaffId,
-            reviewed_at: new Date().toISOString(),
-            review_notes: reviewNotes,
+            reviewed_at: (/* @__PURE__ */ new Date()).toISOString(),
+            review_notes: reviewNotes
           },
-          prefer: "return=representation",
+          prefer: "return=representation"
         }
       );
       const changeRequest = Array.isArray(rows) ? rows[0] : null;
@@ -4275,57 +3825,49 @@ async function handleChangeRequestReview(
         entityType: "change_request",
         entityId: changeRequestId,
         requestId,
-        request,
+        request
       });
       return {
         status: 200,
         payload: {
-          changeRequest: publicChangeRequest(changeRequest),
-        },
+          changeRequest: publicChangeRequest(changeRequest)
+        }
       };
     }
   );
 }
-
-async function handleTodayDashboard(
-  request,
-  env,
-  corsOrigin,
-  requestId
-) {
+__name(handleChangeRequestReview, "handleChangeRequestReview");
+async function handleTodayDashboard(request, env, corsOrigin, requestId) {
   const session = await requireSession(request, env, [
     "admin",
     "dispatcher",
     "driver",
     "attendant",
-    "reception",
+    "reception"
   ]);
   await enforceRateLimit(request, env, "today-dashboard", session);
   const url = new URL(request.url);
   const serviceDate = optionalDate(
     url.searchParams.get("serviceDate"),
-    "送迎日"
-  ) || jstDateString(new Date());
+    "\u9001\u8FCE\u65E5"
+  ) || jstDateString(/* @__PURE__ */ new Date());
   const runs = await loadRunsForDate(
     env,
     session.facilityId,
     serviceDate,
     session
   );
-
   const changeParams = new URLSearchParams();
   changeParams.set("select", "id");
   changeParams.set("facility_id", `eq.${session.facilityId}`);
   changeParams.set("request_status", "eq.pending");
   changeParams.set("service_date", `eq.${serviceDate}`);
   changeParams.set("limit", "1000");
-
   const incidentParams = new URLSearchParams();
   incidentParams.set("select", "id,severity,incident_status");
   incidentParams.set("facility_id", `eq.${session.facilityId}`);
   incidentParams.set("incident_status", "in.(open,handling)");
   incidentParams.set("limit", "1000");
-
   const [changes, incidents] = await Promise.all([
     supabaseRequest(
       env,
@@ -4334,13 +3876,12 @@ async function handleTodayDashboard(
     supabaseRequest(
       env,
       `shuttle_incidents?${incidentParams.toString()}`
-    ),
+    )
   ]);
   const stops = runs.flatMap((run) => run.stops || []);
   const statusCounts = {};
   for (const stop of stops) {
-    statusCounts[stop.stopStatus] =
-      (statusCounts[stop.stopStatus] || 0) + 1;
+    statusCounts[stop.stopStatus] = (statusCounts[stop.stopStatus] || 0) + 1;
   }
   return successResponse(
     {
@@ -4354,21 +3895,16 @@ async function handleTodayDashboard(
           (incident) => incident.severity === "emergency"
         ).length,
         statusCounts,
-        runs,
-      },
+        runs
+      }
     },
     200,
     corsOrigin,
     requestId
   );
 }
-
-async function loadRunsForDate(
-  env,
-  facilityId,
-  serviceDate,
-  session
-) {
+__name(handleTodayDashboard, "handleTodayDashboard");
+async function loadRunsForDate(env, facilityId, serviceDate, session) {
   const params = new URLSearchParams();
   params.set(
     "select",
@@ -4383,11 +3919,7 @@ async function loadRunsForDate(
     `shuttle_runs?${params.toString()}`
   );
   runRows = Array.isArray(runRows) ? runRows : [];
-
-  if (
-    ["driver", "attendant"].includes(session.role) &&
-    session.actorId
-  ) {
+  if (["driver", "attendant"].includes(session.role) && session.actorId) {
     const assignmentParams = new URLSearchParams();
     assignmentParams.set("select", "run_id");
     assignmentParams.set("facility_id", `eq.${facilityId}`);
@@ -4404,7 +3936,7 @@ async function loadRunsForDate(
   }
   return await hydrateRuns(env, facilityId, runRows);
 }
-
+__name(loadRunsForDate, "loadRunsForDate");
 async function loadRunDetail(env, facilityId, runId) {
   const params = new URLSearchParams();
   params.set(
@@ -4422,13 +3954,13 @@ async function loadRunDetail(env, facilityId, runId) {
     throw new AppError(
       404,
       "RUN_NOT_FOUND",
-      "対象の送迎便が見つかりません。"
+      "\u5BFE\u8C61\u306E\u9001\u8FCE\u4FBF\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002"
     );
   }
   const hydrated = await hydrateRuns(env, facilityId, [rows[0]]);
   return hydrated[0];
 }
-
+__name(loadRunDetail, "loadRunDetail");
 async function hydrateRuns(env, facilityId, runRows) {
   if (!Array.isArray(runRows) || runRows.length === 0) {
     return [];
@@ -4443,7 +3975,6 @@ async function hydrateRuns(env, facilityId, runRows) {
   stopParams.set("run_id", `in.(${runIds.join(",")})`);
   stopParams.set("order", "stop_order.asc");
   stopParams.set("limit", "5000");
-
   const assignmentParams = new URLSearchParams();
   assignmentParams.set(
     "select",
@@ -4452,7 +3983,6 @@ async function hydrateRuns(env, facilityId, runRows) {
   assignmentParams.set("facility_id", `eq.${facilityId}`);
   assignmentParams.set("run_id", `in.(${runIds.join(",")})`);
   assignmentParams.set("limit", "2000");
-
   const [stopRowsRaw, assignmentRowsRaw] = await Promise.all([
     supabaseRequest(
       env,
@@ -4461,20 +3991,18 @@ async function hydrateRuns(env, facilityId, runRows) {
     supabaseRequest(
       env,
       `shuttle_run_staff?${assignmentParams.toString()}`
-    ),
+    )
   ]);
   const stopRows = Array.isArray(stopRowsRaw) ? stopRowsRaw : [];
-  const assignmentRows = Array.isArray(assignmentRowsRaw)
-    ? assignmentRowsRaw
-    : [];
+  const assignmentRows = Array.isArray(assignmentRowsRaw) ? assignmentRowsRaw : [];
   const riderIds = [...new Set(stopRows.map((row) => row.rider_id))];
   const vehicleIds = [
     ...new Set(
       runRows.map((row) => row.vehicle_id).filter(Boolean)
-    ),
+    )
   ];
   const staffIds = [
-    ...new Set(assignmentRows.map((row) => row.staff_id)),
+    ...new Set(assignmentRows.map((row) => row.staff_id))
   ];
   const pickupLocationIds = stopRows.map(
     (row) => row.pickup_location_id
@@ -4483,48 +4011,45 @@ async function hydrateRuns(env, facilityId, runRows) {
     (row) => row.dropoff_location_id
   );
   const locationIds = [
-    ...new Set([...pickupLocationIds, ...dropoffLocationIds]),
+    .../* @__PURE__ */ new Set([...pickupLocationIds, ...dropoffLocationIds])
   ];
-
-  const [riderRows, vehicleRows, staffRows, locationRows] =
-    await Promise.all([
-      fetchRowsByIds(
-        env,
-        "shuttle_riders",
-        facilityId,
-        riderIds,
-        "id,rider_code,full_name,full_name_kana,transport_support_level,uses_wheelchair,requires_handover,transport_notes,is_active,updated_at"
-      ),
-      fetchRowsByIds(
-        env,
-        "shuttle_vehicles",
-        facilityId,
-        vehicleIds,
-        "id,vehicle_code,vehicle_name,plate_number,passenger_capacity,wheelchair_capacity,has_lift,vehicle_status,is_active,updated_at"
-      ),
-      fetchRowsByIds(
-        env,
-        "shuttle_staff",
-        facilityId,
-        staffIds,
-        "id,staff_code,full_name,staff_role,is_active,updated_at"
-      ),
-      fetchRowsByIds(
-        env,
-        "shuttle_locations",
-        facilityId,
-        locationIds,
-        "id,location_type,location_name,address_line1,address_line2,access_notes,is_active,updated_at"
-      ),
-    ]);
-
+  const [riderRows, vehicleRows, staffRows, locationRows] = await Promise.all([
+    fetchRowsByIds(
+      env,
+      "shuttle_riders",
+      facilityId,
+      riderIds,
+      "id,rider_code,full_name,full_name_kana,transport_support_level,uses_wheelchair,requires_handover,transport_notes,is_active,updated_at"
+    ),
+    fetchRowsByIds(
+      env,
+      "shuttle_vehicles",
+      facilityId,
+      vehicleIds,
+      "id,vehicle_code,vehicle_name,plate_number,passenger_capacity,wheelchair_capacity,has_lift,vehicle_status,is_active,updated_at"
+    ),
+    fetchRowsByIds(
+      env,
+      "shuttle_staff",
+      facilityId,
+      staffIds,
+      "id,staff_code,full_name,staff_role,is_active,updated_at"
+    ),
+    fetchRowsByIds(
+      env,
+      "shuttle_locations",
+      facilityId,
+      locationIds,
+      "id,location_type,location_name,address_line1,address_line2,access_notes,is_active,updated_at"
+    )
+  ]);
   const riders = new Map(riderRows.map((row) => [row.id, row]));
   const vehicles = new Map(vehicleRows.map((row) => [row.id, row]));
   const staff = new Map(staffRows.map((row) => [row.id, row]));
   const locations = new Map(
     locationRows.map((row) => [row.id, row])
   );
-  const stopsByRun = new Map();
+  const stopsByRun = /* @__PURE__ */ new Map();
   for (const row of stopRows) {
     const collection = stopsByRun.get(row.run_id) || [];
     collection.push(
@@ -4537,18 +4062,18 @@ async function hydrateRuns(env, facilityId, runRows) {
     );
     stopsByRun.set(row.run_id, collection);
   }
-  const assignmentsByRun = new Map();
+  const assignmentsByRun = /* @__PURE__ */ new Map();
   for (const row of assignmentRows) {
     const collection = assignmentsByRun.get(row.run_id) || [];
     collection.push({
       staffId: row.staff_id,
       duty: row.duty,
-      staff: publicStaff(staff.get(row.staff_id)),
+      staff: publicStaff(staff.get(row.staff_id))
     });
     assignmentsByRun.set(row.run_id, collection);
   }
-  return runRows.map((row) =>
-    publicRun(
+  return runRows.map(
+    (row) => publicRun(
       row,
       row.vehicle_id ? vehicles.get(row.vehicle_id) : null,
       assignmentsByRun.get(row.id) || [],
@@ -4556,14 +4081,8 @@ async function hydrateRuns(env, facilityId, runRows) {
     )
   );
 }
-
-async function fetchRowsByIds(
-  env,
-  table,
-  facilityId,
-  ids,
-  select
-) {
+__name(hydrateRuns, "hydrateRuns");
+async function fetchRowsByIds(env, table, facilityId, ids, select) {
   if (!Array.isArray(ids) || ids.length === 0) {
     return [];
   }
@@ -4578,7 +4097,7 @@ async function fetchRowsByIds(
   );
   return Array.isArray(rows) ? rows : [];
 }
-
+__name(fetchRowsByIds, "fetchRowsByIds");
 async function assertRunAccess(env, session, runId) {
   if (!["driver", "attendant"].includes(session.role)) {
     return;
@@ -4587,7 +4106,7 @@ async function assertRunAccess(env, session, runId) {
     throw new AppError(
       403,
       "STAFF_LOGIN_REQUIRED",
-      "スタッフログインが必要です。"
+      "\u30B9\u30BF\u30C3\u30D5\u30ED\u30B0\u30A4\u30F3\u304C\u5FC5\u8981\u3067\u3059\u3002"
     );
   }
   const params = new URLSearchParams();
@@ -4605,11 +4124,11 @@ async function assertRunAccess(env, session, runId) {
     throw new AppError(
       403,
       "RUN_NOT_ASSIGNED",
-      "担当していない送迎便は表示できません。"
+      "\u62C5\u5F53\u3057\u3066\u3044\u306A\u3044\u9001\u8FCE\u4FBF\u306F\u8868\u793A\u3067\u304D\u307E\u305B\u3093\u3002"
     );
   }
 }
-
+__name(assertRunAccess, "assertRunAccess");
 async function findRiderById(env, facilityId, riderId) {
   const params = new URLSearchParams();
   params.set(
@@ -4628,18 +4147,13 @@ async function findRiderById(env, facilityId, riderId) {
     throw new AppError(
       404,
       "RIDER_NOT_FOUND",
-      "対象の利用者が見つかりません。"
+      "\u5BFE\u8C61\u306E\u5229\u7528\u8005\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002"
     );
   }
   return rider;
 }
-
-async function assertRiderNotDuplicated(
-  env,
-  facilityId,
-  fullName,
-  phone
-) {
+__name(findRiderById, "findRiderById");
+async function assertRiderNotDuplicated(env, facilityId, fullName, phone) {
   if (!phone) {
     return;
   }
@@ -4661,17 +4175,12 @@ async function assertRiderNotDuplicated(
     throw new AppError(
       409,
       "RIDER_DUPLICATE",
-      "同じ氏名と電話番号の利用者がすでに登録されています。"
+      "\u540C\u3058\u6C0F\u540D\u3068\u96FB\u8A71\u756A\u53F7\u306E\u5229\u7528\u8005\u304C\u3059\u3067\u306B\u767B\u9332\u3055\u308C\u3066\u3044\u307E\u3059\u3002"
     );
   }
 }
-
-async function assertGuardianNotDuplicated(
-  env,
-  facilityId,
-  fullName,
-  phone
-) {
+__name(assertRiderNotDuplicated, "assertRiderNotDuplicated");
+async function assertGuardianNotDuplicated(env, facilityId, fullName, phone) {
   const params = new URLSearchParams();
   params.set("select", "id,guardian_code,full_name");
   params.set("facility_id", `eq.${facilityId}`);
@@ -4690,23 +4199,19 @@ async function assertGuardianNotDuplicated(
     throw new AppError(
       409,
       "GUARDIAN_DUPLICATE",
-      "同じ氏名と電話番号の家族がすでに登録されています。"
+      "\u540C\u3058\u6C0F\u540D\u3068\u96FB\u8A71\u756A\u53F7\u306E\u5BB6\u65CF\u304C\u3059\u3067\u306B\u767B\u9332\u3055\u308C\u3066\u3044\u307E\u3059\u3002"
     );
   }
 }
-
-async function assertGuardianCanChangeRider(
-  env,
-  facilityId,
-  guardianId,
-  riderId
-) {
+__name(assertGuardianNotDuplicated, "assertGuardianNotDuplicated");
+async function assertGuardianCanChangeRider(env, facilityId, guardianId, riderId) {
   const params = new URLSearchParams();
   params.set("select", "id");
   params.set("facility_id", `eq.${facilityId}`);
   params.set("guardian_id", `eq.${guardianId}`);
   params.set("rider_id", `eq.${riderId}`);
   params.set("can_request_change", "eq.true");
+  params.set("approved_at", "not.is.null");
   params.set("limit", "1");
   const rows = await supabaseRequest(
     env,
@@ -4716,19 +4221,12 @@ async function assertGuardianCanChangeRider(
     throw new AppError(
       403,
       "RIDER_ACCESS_DENIED",
-      "この利用者の送迎変更を依頼する権限がありません。"
+      "\u3053\u306E\u5229\u7528\u8005\u306E\u9001\u8FCE\u5909\u66F4\u3092\u4F9D\u983C\u3059\u308B\u6A29\u9650\u304C\u3042\u308A\u307E\u305B\u3093\u3002"
     );
   }
 }
-
-async function assertRegularScheduleRules(
-  env,
-  facilityId,
-  pickupTime,
-  dropoffTime,
-  effectiveFrom,
-  effectiveTo
-) {
+__name(assertGuardianCanChangeRider, "assertGuardianCanChangeRider");
+async function assertRegularScheduleRules(env, facilityId, pickupTime, dropoffTime, effectiveFrom, effectiveTo) {
   const params = new URLSearchParams();
   params.set(
     "select",
@@ -4745,7 +4243,7 @@ async function assertRegularScheduleRules(
     throw new AppError(
       503,
       "FACILITY_SETTINGS_MISSING",
-      "事業所の送迎時間設定が見つかりません。"
+      "\u4E8B\u696D\u6240\u306E\u9001\u8FCE\u6642\u9593\u8A2D\u5B9A\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002"
     );
   }
   const pickupMinutes = timeToMinutes(pickupTime);
@@ -4753,46 +4251,36 @@ async function assertRegularScheduleRules(
   const startMinutes = timeToMinutes(settings.business_start_time);
   const endMinutes = timeToMinutes(settings.business_end_time);
   const step = Number(settings.schedule_step_minutes);
-
-  if (
-    pickupMinutes < startMinutes ||
-    dropoffMinutes > endMinutes
-  ) {
+  if (pickupMinutes < startMinutes || dropoffMinutes > endMinutes) {
     throw new AppError(
       400,
       "OUTSIDE_BUSINESS_HOURS",
-      "送迎予定時刻が事業所の運行時間外です。"
+      "\u9001\u8FCE\u4E88\u5B9A\u6642\u523B\u304C\u4E8B\u696D\u6240\u306E\u904B\u884C\u6642\u9593\u5916\u3067\u3059\u3002"
     );
   }
-  if (
-    pickupMinutes % step !== 0 ||
-    dropoffMinutes % step !== 0
-  ) {
+  if (pickupMinutes % step !== 0 || dropoffMinutes % step !== 0) {
     throw new AppError(
       400,
       "INVALID_TIME_STEP",
-      `送迎予定時刻は${step}分単位で入力してください。`
+      `\u9001\u8FCE\u4E88\u5B9A\u6642\u523B\u306F${step}\u5206\u5358\u4F4D\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002`
     );
   }
-  if (
-    dropoffMinutes <= pickupMinutes ||
-    dropoffMinutes - pickupMinutes > 360
-  ) {
+  if (dropoffMinutes <= pickupMinutes || dropoffMinutes - pickupMinutes > 360) {
     throw new AppError(
       400,
       "INVALID_TIME_RANGE",
-      "降車予定時刻は乗車予定時刻より後、6時間以内で指定してください。"
+      "\u964D\u8ECA\u4E88\u5B9A\u6642\u523B\u306F\u4E57\u8ECA\u4E88\u5B9A\u6642\u523B\u3088\u308A\u5F8C\u30016\u6642\u9593\u4EE5\u5185\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
   if (effectiveTo && effectiveTo < effectiveFrom) {
     throw new AppError(
       400,
       "INVALID_EFFECTIVE_RANGE",
-      "適用終了日は適用開始日以降にしてください。"
+      "\u9069\u7528\u7D42\u4E86\u65E5\u306F\u9069\u7528\u958B\u59CB\u65E5\u4EE5\u964D\u306B\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
 }
-
+__name(assertRegularScheduleRules, "assertRegularScheduleRules");
 function timeToMinutes(value) {
   if (typeof value !== "string") {
     return Number.NaN;
@@ -4800,17 +4288,8 @@ function timeToMinutes(value) {
   const parts = value.split(":").map(Number);
   return parts[0] * 60 + parts[1];
 }
-
-async function runIdempotentOperation(
-  request,
-  env,
-  session,
-  scope,
-  requestBody,
-  corsOrigin,
-  requestId,
-  operation
-) {
+__name(timeToMinutes, "timeToMinutes");
+async function runIdempotentOperation(request, env, session, scope, requestBody, corsOrigin, requestId, operation) {
   const idempotencyKey = requireIdempotencyKey(request, requestBody);
   const requestHash = await shortHmac(
     env.SESSION_SECRET,
@@ -4830,7 +4309,6 @@ async function runIdempotentOperation(
       requestId
     );
   }
-
   try {
     await supabaseRequest(env, "shuttle_idempotency_keys", {
       method: "POST",
@@ -4841,10 +4319,10 @@ async function runIdempotentOperation(
         request_hash: requestHash,
         processing_status: "processing",
         expires_at: new Date(
-          Date.now() + 24 * 60 * 60 * 1000
-        ).toISOString(),
+          Date.now() + 24 * 60 * 60 * 1e3
+        ).toISOString()
       },
-      prefer: "return=minimal",
+      prefer: "return=minimal"
     });
   } catch (error) {
     if (error instanceof AppError && error.status === 409) {
@@ -4865,12 +4343,11 @@ async function runIdempotentOperation(
     }
     throw error;
   }
-
   try {
     const result = await operation(idempotencyKey);
     const responseBody = {
       ok: true,
-      ...result.payload,
+      ...result.payload
     };
     await updateIdempotencyRecord(
       env,
@@ -4880,7 +4357,7 @@ async function runIdempotentOperation(
       {
         processing_status: "completed",
         response_status: result.status,
-        response_body: responseBody,
+        response_body: responseBody
       }
     );
     return successResponse(
@@ -4904,9 +4381,9 @@ async function runIdempotentOperation(
             ok: false,
             error: {
               code: appError.code,
-              message: appError.message,
-            },
-          },
+              message: appError.message
+            }
+          }
         }
       );
     } catch (updateError) {
@@ -4919,13 +4396,8 @@ async function runIdempotentOperation(
     throw appError;
   }
 }
-
-async function fetchIdempotencyRecord(
-  env,
-  facilityId,
-  scope,
-  idempotencyKey
-) {
+__name(runIdempotentOperation, "runIdempotentOperation");
+async function fetchIdempotencyRecord(env, facilityId, scope, idempotencyKey) {
   const params = new URLSearchParams();
   params.set(
     "select",
@@ -4941,14 +4413,8 @@ async function fetchIdempotencyRecord(
   );
   return Array.isArray(rows) ? rows[0] || null : null;
 }
-
-async function updateIdempotencyRecord(
-  env,
-  facilityId,
-  scope,
-  idempotencyKey,
-  changes
-) {
+__name(fetchIdempotencyRecord, "fetchIdempotencyRecord");
+async function updateIdempotencyRecord(env, facilityId, scope, idempotencyKey, changes) {
   const params = new URLSearchParams();
   params.set("facility_id", `eq.${facilityId}`);
   params.set("scope", `eq.${scope}`);
@@ -4959,37 +4425,28 @@ async function updateIdempotencyRecord(
     {
       method: "PATCH",
       body: changes,
-      prefer: "return=minimal",
+      prefer: "return=minimal"
     }
   );
 }
-
-function resolveIdempotencyRecord(
-  record,
-  requestHash,
-  corsOrigin,
-  requestId
-) {
+__name(updateIdempotencyRecord, "updateIdempotencyRecord");
+function resolveIdempotencyRecord(record, requestHash, corsOrigin, requestId) {
   if (record.request_hash !== requestHash) {
     throw new AppError(
       409,
       "IDEMPOTENCY_KEY_REUSED",
-      "同じ二重送信防止キーが別の内容で使用されています。画面を更新してください。"
+      "\u540C\u3058\u4E8C\u91CD\u9001\u4FE1\u9632\u6B62\u30AD\u30FC\u304C\u5225\u306E\u5185\u5BB9\u3067\u4F7F\u7528\u3055\u308C\u3066\u3044\u307E\u3059\u3002\u753B\u9762\u3092\u66F4\u65B0\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-  if (
-    record.processing_status === "completed" &&
-    record.response_body &&
-    Number.isInteger(record.response_status)
-  ) {
+  if (record.processing_status === "completed" && record.response_body && Number.isInteger(record.response_status)) {
     const response = new Response(
       JSON.stringify({
         ...record.response_body,
-        requestId,
+        requestId
       }),
       {
         status: record.response_status,
-        headers: responseHeaders(corsOrigin, requestId),
+        headers: responseHeaders(corsOrigin, requestId)
       }
     );
     response.headers.set("x-idempotent-replay", "true");
@@ -4999,20 +4456,20 @@ function resolveIdempotencyRecord(
     throw new AppError(
       409,
       "REQUEST_IN_PROGRESS",
-      "同じ操作を処理中です。少し待って画面を更新してください。"
+      "\u540C\u3058\u64CD\u4F5C\u3092\u51E6\u7406\u4E2D\u3067\u3059\u3002\u5C11\u3057\u5F85\u3063\u3066\u753B\u9762\u3092\u66F4\u65B0\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
   throw new AppError(
     409,
     "PREVIOUS_REQUEST_FAILED",
-    "前回の処理は完了していません。画面を更新してから再度お試しください。"
+    "\u524D\u56DE\u306E\u51E6\u7406\u306F\u5B8C\u4E86\u3057\u3066\u3044\u307E\u305B\u3093\u3002\u753B\u9762\u3092\u66F4\u65B0\u3057\u3066\u304B\u3089\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002"
   );
 }
-
+__name(resolveIdempotencyRecord, "resolveIdempotencyRecord");
 function stableJson(value) {
   return JSON.stringify(canonicalizeJson(value));
 }
-
+__name(stableJson, "stableJson");
 function canonicalizeJson(value) {
   if (Array.isArray(value)) {
     return value.map(canonicalizeJson);
@@ -5026,7 +4483,7 @@ function canonicalizeJson(value) {
   }
   return value;
 }
-
+__name(canonicalizeJson, "canonicalizeJson");
 function publicStaff(row) {
   if (!row) {
     return null;
@@ -5040,10 +4497,10 @@ function publicStaff(row) {
     loginId: row.login_id ?? null,
     isActive: row.is_active,
     lastLoginAt: row.last_login_at ?? null,
-    updatedAt: row.updated_at ?? null,
+    updatedAt: row.updated_at ?? null
   };
 }
-
+__name(publicStaff, "publicStaff");
 function publicVehicle(row) {
   if (!row) {
     return null;
@@ -5058,10 +4515,10 @@ function publicVehicle(row) {
     hasLift: row.has_lift,
     vehicleStatus: row.vehicle_status,
     isActive: row.is_active,
-    updatedAt: row.updated_at ?? null,
+    updatedAt: row.updated_at ?? null
   };
 }
-
+__name(publicVehicle, "publicVehicle");
 function publicRider(row) {
   if (!row) {
     return null;
@@ -5080,10 +4537,10 @@ function publicRider(row) {
     emergencyContactPhone: row.emergency_contact_phone ?? null,
     isActive: row.is_active,
     createdAt: row.created_at ?? null,
-    updatedAt: row.updated_at ?? null,
+    updatedAt: row.updated_at ?? null
   };
 }
-
+__name(publicRider, "publicRider");
 function publicGuardian(row) {
   if (!row) {
     return null;
@@ -5096,14 +4553,13 @@ function publicGuardian(row) {
     phone: row.phone,
     hasLineLink: Boolean(row.line_user_id),
     linkStatus: row.link_status,
-    notificationPreferences:
-      row.notification_preferences || {},
+    notificationPreferences: row.notification_preferences || {},
     isActive: row.is_active,
     createdAt: row.created_at ?? null,
-    updatedAt: row.updated_at ?? null,
+    updatedAt: row.updated_at ?? null
   };
 }
-
+__name(publicGuardian, "publicGuardian");
 function publicGuardianLink(row) {
   if (!row) {
     return null;
@@ -5115,19 +4571,19 @@ function publicGuardianLink(row) {
     isPrimary: row.is_primary,
     canViewSchedule: row.can_view_schedule,
     canRequestChange: row.can_request_change,
-    approvedAt: row.approved_at ?? null,
+    approvedAt: row.approved_at ?? null
   };
 }
-
+__name(publicGuardianLink, "publicGuardianLink");
 function publicMemberGuardian(row) {
   return {
     id: row.id,
     guardianCode: row.guardian_code,
     fullName: row.full_name,
-    relationship: row.relationship ?? null,
+    relationship: row.relationship ?? null
   };
 }
-
+__name(publicMemberGuardian, "publicMemberGuardian");
 function publicMemberRider(row, link) {
   if (!row || !link) {
     return null;
@@ -5138,32 +4594,32 @@ function publicMemberRider(row, link) {
     fullName: row.full_name,
     isPrimary: Boolean(link.is_primary),
     canViewSchedule: Boolean(link.can_view_schedule),
-    canRequestChange: Boolean(link.can_request_change),
+    canRequestChange: Boolean(link.can_request_change)
   };
 }
-
+__name(publicMemberRider, "publicMemberRider");
 function publicMemberSchedule(row, rider, locationById) {
   const pickup = locationById.get(row.pickup_location_id);
   const dropoff = locationById.get(row.dropoff_location_id);
   return {
     id: row.id,
     riderId: row.rider_id,
-    riderName: rider?.full_name || "利用者",
+    riderName: rider?.full_name || "\u5229\u7528\u8005",
     serviceType: row.service_type,
     scheduledPickupTime: row.scheduled_pickup_time,
     scheduledDropoffTime: row.scheduled_dropoff_time,
-    pickupLocationName: pickup?.location_name || "乗車場所",
-    dropoffLocationName: dropoff?.location_name || "降車場所",
+    pickupLocationName: pickup?.location_name || "\u4E57\u8ECA\u5834\u6240",
+    dropoffLocationName: dropoff?.location_name || "\u964D\u8ECA\u5834\u6240"
   };
 }
-
+__name(publicMemberSchedule, "publicMemberSchedule");
 function publicMemberStop(row, rider, run, locationById) {
   const pickup = locationById.get(row.pickup_location_id);
   const dropoff = locationById.get(row.dropoff_location_id);
   return {
     id: row.id,
     riderId: row.rider_id,
-    riderName: rider?.full_name || "利用者",
+    riderName: rider?.full_name || "\u5229\u7528\u8005",
     runCode: run?.run_code || null,
     serviceType: run?.service_type || null,
     runStatus: run?.run_status || null,
@@ -5174,11 +4630,11 @@ function publicMemberStop(row, rider, run, locationById) {
     actualArrivedAt: row.actual_arrived_at ?? null,
     actualHandedOverAt: row.actual_handed_over_at ?? null,
     actualCompletedAt: row.actual_completed_at ?? null,
-    pickupLocationName: pickup?.location_name || "乗車場所",
-    dropoffLocationName: dropoff?.location_name || "降車場所",
+    pickupLocationName: pickup?.location_name || "\u4E57\u8ECA\u5834\u6240",
+    dropoffLocationName: dropoff?.location_name || "\u964D\u8ECA\u5834\u6240"
   };
 }
-
+__name(publicMemberStop, "publicMemberStop");
 function publicMemberChangeRequest(row) {
   return {
     id: row.id,
@@ -5190,10 +4646,10 @@ function publicMemberChangeRequest(row) {
     reviewedAt: row.reviewed_at ?? null,
     reviewNotes: row.review_notes ?? null,
     createdAt: row.created_at ?? null,
-    updatedAt: row.updated_at ?? null,
+    updatedAt: row.updated_at ?? null
   };
 }
-
+__name(publicMemberChangeRequest, "publicMemberChangeRequest");
 function publicLocation(row) {
   if (!row) {
     return null;
@@ -5206,23 +4662,17 @@ function publicLocation(row) {
     postalCode: row.postal_code ?? null,
     addressLine1: row.address_line1,
     addressLine2: row.address_line2 ?? null,
-    latitude:
-      row.latitude === null || row.latitude === undefined
-        ? null
-        : Number(row.latitude),
-    longitude:
-      row.longitude === null || row.longitude === undefined
-        ? null
-        : Number(row.longitude),
+    latitude: row.latitude === null || row.latitude === void 0 ? null : Number(row.latitude),
+    longitude: row.longitude === null || row.longitude === void 0 ? null : Number(row.longitude),
     accessNotes: row.access_notes ?? null,
     isDefaultPickup: row.is_default_pickup,
     isDefaultDropoff: row.is_default_dropoff,
     isActive: row.is_active,
     createdAt: row.created_at ?? null,
-    updatedAt: row.updated_at ?? null,
+    updatedAt: row.updated_at ?? null
   };
 }
-
+__name(publicLocation, "publicLocation");
 function publicRegularSchedule(row) {
   if (!row) {
     return null;
@@ -5242,10 +4692,10 @@ function publicRegularSchedule(row) {
     notes: row.notes ?? null,
     isActive: row.is_active,
     createdAt: row.created_at ?? null,
-    updatedAt: row.updated_at ?? null,
+    updatedAt: row.updated_at ?? null
   };
 }
-
+__name(publicRegularSchedule, "publicRegularSchedule");
 function publicRun(row, vehicle, assignments, stops) {
   return {
     id: row.id,
@@ -5264,10 +4714,10 @@ function publicRun(row, vehicle, assignments, stops) {
     assignments,
     stops,
     createdAt: row.created_at ?? null,
-    updatedAt: row.updated_at ?? null,
+    updatedAt: row.updated_at ?? null
   };
 }
-
+__name(publicRun, "publicRun");
 function publicStop(row, rider, pickupLocation, dropoffLocation) {
   return {
     id: row.id,
@@ -5290,10 +4740,10 @@ function publicStop(row, rider, pickupLocation, dropoffLocation) {
     supportSummary: row.support_summary ?? null,
     handoverNotes: row.handover_notes ?? null,
     version: row.version,
-    updatedAt: row.updated_at ?? null,
+    updatedAt: row.updated_at ?? null
   };
 }
-
+__name(publicStop, "publicStop");
 function publicChangeRequest(row) {
   if (!row) {
     return null;
@@ -5311,10 +4761,10 @@ function publicChangeRequest(row) {
     reviewedAt: row.reviewed_at ?? null,
     reviewNotes: row.review_notes ?? null,
     createdAt: row.created_at ?? null,
-    updatedAt: row.updated_at ?? null,
+    updatedAt: row.updated_at ?? null
   };
 }
-
+__name(publicChangeRequest, "publicChangeRequest");
 async function findFacilityByCode(env, facilityCode) {
   const params = new URLSearchParams();
   params.set(
@@ -5329,17 +4779,16 @@ async function findFacilityByCode(env, facilityCode) {
     `shuttle_facilities?${params.toString()}`
   );
   const facility = Array.isArray(rows) ? rows[0] : null;
-
   if (!facility) {
     throw new AppError(
       401,
       "INVALID_CREDENTIALS",
-      "事業所コードまたは認証情報が正しくありません。"
+      "\u4E8B\u696D\u6240\u30B3\u30FC\u30C9\u307E\u305F\u306F\u8A8D\u8A3C\u60C5\u5831\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002"
     );
   }
   return facility;
 }
-
+__name(findFacilityByCode, "findFacilityByCode");
 async function findFacilityById(env, facilityId) {
   const params = new URLSearchParams();
   params.set(
@@ -5354,73 +4803,64 @@ async function findFacilityById(env, facilityId) {
     `shuttle_facilities?${params.toString()}`
   );
   const facility = Array.isArray(rows) ? rows[0] : null;
-
   if (!facility) {
     throw new AppError(
       403,
       "FACILITY_NOT_AVAILABLE",
-      "この事業所は現在利用できません。"
+      "\u3053\u306E\u4E8B\u696D\u6240\u306F\u73FE\u5728\u5229\u7528\u3067\u304D\u307E\u305B\u3093\u3002"
     );
   }
   return facility;
 }
-
+__name(findFacilityById, "findFacilityById");
 function publicFacility(facility) {
   return {
     id: facility.id,
     facilityCode: facility.facility_code,
     facilityName: facility.facility_name,
     environment: facility.environment,
-    timezone: facility.timezone,
+    timezone: facility.timezone
   };
 }
-
+__name(publicFacility, "publicFacility");
 function assertFacilityEnvironment(facility, env) {
   const appEnvironment = env.APP_ENVIRONMENT;
-
   if (!["demo", "production"].includes(appEnvironment)) {
     throw new AppError(
       503,
       "ENVIRONMENT_NOT_CONFIGURED",
-      "本番・デモ区分の設定が完了していません。"
+      "\u672C\u756A\u30FB\u30C7\u30E2\u533A\u5206\u306E\u8A2D\u5B9A\u304C\u5B8C\u4E86\u3057\u3066\u3044\u307E\u305B\u3093\u3002"
     );
   }
   if (facility.environment !== appEnvironment) {
     throw new AppError(
       403,
       "ENVIRONMENT_MISMATCH",
-      "本番環境とデモ環境が一致しないため処理を停止しました。"
+      "\u672C\u756A\u74B0\u5883\u3068\u30C7\u30E2\u74B0\u5883\u304C\u4E00\u81F4\u3057\u306A\u3044\u305F\u3081\u51E6\u7406\u3092\u505C\u6B62\u3057\u307E\u3057\u305F\u3002"
     );
   }
   if (env.PRODUCTION_GUARD !== "enabled") {
     throw new AppError(
       503,
       "PRODUCTION_GUARD_DISABLED",
-      "安全確認設定が無効なため処理を停止しました。"
+      "\u5B89\u5168\u78BA\u8A8D\u8A2D\u5B9A\u304C\u7121\u52B9\u306A\u305F\u3081\u51E6\u7406\u3092\u505C\u6B62\u3057\u307E\u3057\u305F\u3002"
     );
   }
 }
-
+__name(assertFacilityEnvironment, "assertFacilityEnvironment");
 function assertBaseConfiguration(env, options = {}) {
-  const { requireSession = false } = options;
+  const { requireSession: requireSession2 = false } = options;
   let parsedUrl;
-
   try {
     parsedUrl = new URL(env.SUPABASE_URL);
   } catch {
     parsedUrl = null;
   }
-
-  if (
-    !parsedUrl ||
-    parsedUrl.protocol !== "https:" ||
-    parsedUrl.username ||
-    parsedUrl.password
-  ) {
+  if (!parsedUrl || parsedUrl.protocol !== "https:" || parsedUrl.username || parsedUrl.password) {
     throw new AppError(
       503,
       "SUPABASE_URL_NOT_CONFIGURED",
-      "データベース接続先の設定が完了していません。"
+      "\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9\u63A5\u7D9A\u5148\u306E\u8A2D\u5B9A\u304C\u5B8C\u4E86\u3057\u3066\u3044\u307E\u305B\u3093\u3002"
     );
   }
   const serverKey = getSupabaseServerKey(env);
@@ -5428,38 +4868,32 @@ function assertBaseConfiguration(env, options = {}) {
     throw new AppError(
       503,
       "SUPABASE_KEY_NOT_CONFIGURED",
-      "データベース認証の設定が完了していません。"
+      "\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9\u8A8D\u8A3C\u306E\u8A2D\u5B9A\u304C\u5B8C\u4E86\u3057\u3066\u3044\u307E\u305B\u3093\u3002"
     );
   }
-  if (
-    requireSession &&
-    (
-      typeof env.SESSION_SECRET !== "string" ||
-      env.SESSION_SECRET.length < 32
-    )
-  ) {
+  if (requireSession2 && (typeof env.SESSION_SECRET !== "string" || env.SESSION_SECRET.length < 32)) {
     throw new AppError(
       503,
       "SESSION_SECRET_NOT_CONFIGURED",
-      "セッション保護の設定が完了していません。"
+      "\u30BB\u30C3\u30B7\u30E7\u30F3\u4FDD\u8B77\u306E\u8A2D\u5B9A\u304C\u5B8C\u4E86\u3057\u3066\u3044\u307E\u305B\u3093\u3002"
     );
   }
 }
-
+__name(assertBaseConfiguration, "assertBaseConfiguration");
 async function supabaseRpc(env, functionName, body) {
   if (!/^shuttle_[a-z0-9_]+$/.test(functionName)) {
     throw new AppError(
       500,
       "INVALID_INTERNAL_RPC",
-      "内部処理の指定が正しくありません。"
+      "\u5185\u90E8\u51E6\u7406\u306E\u6307\u5B9A\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002"
     );
   }
   return await supabaseRequest(env, `rpc/${functionName}`, {
     method: "POST",
-    body,
+    body
   });
 }
-
+__name(supabaseRpc, "supabaseRpc");
 async function supabaseRequest(env, relativePath, options = {}) {
   assertBaseConfiguration(env);
   const method = options.method || "GET";
@@ -5468,59 +4902,47 @@ async function supabaseRequest(env, relativePath, options = {}) {
   const serverKey = getSupabaseServerKey(env);
   const headers = new Headers({
     apikey: serverKey,
-    accept: "application/json",
+    accept: "application/json"
   });
-
-  /*
-   * 新しい sb_secret_ キーは apikey ヘッダーだけで送る。
-   * 旧service_role JWTの場合だけAuthorizationにも設定する。
-   */
   if (!serverKey.startsWith("sb_secret_")) {
     headers.set("authorization", `Bearer ${serverKey}`);
   }
-
-  if (options.body !== undefined) {
+  if (options.body !== void 0) {
     headers.set("content-type", "application/json; charset=utf-8");
   }
   if (options.prefer) {
     headers.set("prefer", options.prefer);
   }
-
   const controller = new AbortController();
   const timeoutId = setTimeout(
     () => controller.abort(),
     UPSTREAM_TIMEOUT_MS
   );
   let response;
-
   try {
     response = await fetch(url, {
       method,
       headers,
-      body:
-        options.body === undefined
-          ? undefined
-          : JSON.stringify(options.body),
-      signal: controller.signal,
+      body: options.body === void 0 ? void 0 : JSON.stringify(options.body),
+      signal: controller.signal
     });
   } catch (error) {
     if (error?.name === "AbortError") {
       throw new AppError(
         504,
         "SUPABASE_TIMEOUT",
-        "データベースの応答に時間がかかっています。少し待って再度お試しください。"
+        "\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9\u306E\u5FDC\u7B54\u306B\u6642\u9593\u304C\u304B\u304B\u3063\u3066\u3044\u307E\u3059\u3002\u5C11\u3057\u5F85\u3063\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002"
       );
     }
     throw new AppError(
       502,
       "SUPABASE_UNREACHABLE",
-      "データベースへ接続できません。少し待って再度お試しください。",
+      "\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9\u3078\u63A5\u7D9A\u3067\u304D\u307E\u305B\u3093\u3002\u5C11\u3057\u5F85\u3063\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002",
       String(error?.message || error)
     );
   } finally {
     clearTimeout(timeoutId);
   }
-
   const text = await response.text();
   let payload = null;
   if (text) {
@@ -5530,54 +4952,32 @@ async function supabaseRequest(env, relativePath, options = {}) {
       payload = text;
     }
   }
-
   if (!response.ok) {
     throw mapSupabaseError(response.status, payload);
   }
   return payload;
 }
-
+__name(supabaseRequest, "supabaseRequest");
 function getSupabaseServerKey(env) {
   const preferred = env.SUPABASE_SECRET_KEY;
-  if (
-    typeof preferred === "string" &&
-    preferred.startsWith("sb_secret_") &&
-    preferred.length >= 24
-  ) {
+  if (typeof preferred === "string" && preferred.startsWith("sb_secret_") && preferred.length >= 24) {
     return preferred;
   }
-
   const legacy = env.SUPABASE_SERVICE_ROLE_KEY;
-  if (
-    typeof legacy === "string" &&
-    legacy.length >= 20
-  ) {
+  if (typeof legacy === "string" && legacy.length >= 20) {
     return legacy;
   }
   return null;
 }
-
+__name(getSupabaseServerKey, "getSupabaseServerKey");
 function mapSupabaseError(status, payload) {
-  const databaseCode =
-    payload && typeof payload === "object"
-      ? String(payload.code || "")
-      : "";
-  const internalMessage =
-    payload && typeof payload === "object"
-      ? String(payload.message || "")
-      : String(payload || "");
-
-  if (
-    status === 409 ||
-    databaseCode === "23505" ||
-    databaseCode === "23P01"
-  ) {
+  const databaseCode = payload && typeof payload === "object" ? String(payload.code || "") : "";
+  const internalMessage = payload && typeof payload === "object" ? String(payload.message || "") : String(payload || "");
+  if (status === 409 || databaseCode === "23505" || databaseCode === "23P01") {
     return new AppError(
       409,
       "DUPLICATE_CONFLICT",
-      databaseCode === "23P01"
-        ? "同じ時間帯に車両・スタッフ・利用者の予定が重複しています。別の時間または担当を選択してください。"
-        : "同じ内容がすでに登録されています。画面を更新してご確認ください。",
+      databaseCode === "23P01" ? "\u540C\u3058\u6642\u9593\u5E2F\u306B\u8ECA\u4E21\u30FB\u30B9\u30BF\u30C3\u30D5\u30FB\u5229\u7528\u8005\u306E\u4E88\u5B9A\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059\u3002\u5225\u306E\u6642\u9593\u307E\u305F\u306F\u62C5\u5F53\u3092\u9078\u629E\u3057\u3066\u304F\u3060\u3055\u3044\u3002" : "\u540C\u3058\u5185\u5BB9\u304C\u3059\u3067\u306B\u767B\u9332\u3055\u308C\u3066\u3044\u307E\u3059\u3002\u753B\u9762\u3092\u66F4\u65B0\u3057\u3066\u3054\u78BA\u8A8D\u304F\u3060\u3055\u3044\u3002",
       internalMessage
     );
   }
@@ -5585,7 +4985,7 @@ function mapSupabaseError(status, payload) {
     return new AppError(
       403,
       "DATABASE_PERMISSION_DENIED",
-      "この操作を行う権限がありません。",
+      "\u3053\u306E\u64CD\u4F5C\u3092\u884C\u3046\u6A29\u9650\u304C\u3042\u308A\u307E\u305B\u3093\u3002",
       internalMessage
     );
   }
@@ -5593,7 +4993,7 @@ function mapSupabaseError(status, payload) {
     return new AppError(
       404,
       "DATABASE_RECORD_NOT_FOUND",
-      "対象データが見つかりません。画面を更新してください。",
+      "\u5BFE\u8C61\u30C7\u30FC\u30BF\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002\u753B\u9762\u3092\u66F4\u65B0\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
       internalMessage
     );
   }
@@ -5601,7 +5001,7 @@ function mapSupabaseError(status, payload) {
     return new AppError(
       404,
       "RELATED_RECORD_NOT_FOUND",
-      "指定した利用者・場所・車両・スタッフが見つかりません。画面を更新してください。",
+      "\u6307\u5B9A\u3057\u305F\u5229\u7528\u8005\u30FB\u5834\u6240\u30FB\u8ECA\u4E21\u30FB\u30B9\u30BF\u30C3\u30D5\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002\u753B\u9762\u3092\u66F4\u65B0\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
       internalMessage
     );
   }
@@ -5609,19 +5009,15 @@ function mapSupabaseError(status, payload) {
     return new AppError(
       400,
       "INVALID_SERVICE_DATE",
-      "指定日時を受け付けられません。過去日・休業日・時間を確認してください。",
+      "\u6307\u5B9A\u65E5\u6642\u3092\u53D7\u3051\u4ED8\u3051\u3089\u308C\u307E\u305B\u3093\u3002\u904E\u53BB\u65E5\u30FB\u4F11\u696D\u65E5\u30FB\u6642\u9593\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
       internalMessage
     );
   }
-  if (
-    databaseCode === "22023" ||
-    databaseCode === "23514" ||
-    status === 400
-  ) {
+  if (databaseCode === "22023" || databaseCode === "23514" || status === 400) {
     return new AppError(
       400,
       "DATABASE_VALIDATION_FAILED",
-      "入力内容を確認してください。条件に合わない値が含まれています。",
+      "\u5165\u529B\u5185\u5BB9\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u6761\u4EF6\u306B\u5408\u308F\u306A\u3044\u5024\u304C\u542B\u307E\u308C\u3066\u3044\u307E\u3059\u3002",
       internalMessage
     );
   }
@@ -5629,34 +5025,32 @@ function mapSupabaseError(status, payload) {
     return new AppError(
       502,
       "SUPABASE_AUTH_FAILED",
-      "データベース認証に失敗しました。管理者へ連絡してください。",
+      "\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9\u8A8D\u8A3C\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u7BA1\u7406\u8005\u3078\u9023\u7D61\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
       internalMessage
     );
   }
   return new AppError(
     502,
     "SUPABASE_ERROR",
-    "データベース処理に失敗しました。少し待って再度お試しください。",
+    "\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9\u51E6\u7406\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u5C11\u3057\u5F85\u3063\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002",
     internalMessage
   );
 }
-
+__name(mapSupabaseError, "mapSupabaseError");
 async function verifyLineIdToken(idToken, nonce, channelId) {
   const form = new URLSearchParams({
     id_token: idToken,
-    client_id: channelId,
+    client_id: channelId
   });
   if (nonce) {
     form.set("nonce", nonce);
   }
-
   const controller = new AbortController();
   const timeoutId = setTimeout(
     () => controller.abort(),
     UPSTREAM_TIMEOUT_MS
   );
   let response;
-
   try {
     response = await fetch(
       "https://api.line.me/oauth2/v2.1/verify",
@@ -5664,10 +5058,10 @@ async function verifyLineIdToken(idToken, nonce, channelId) {
         method: "POST",
         headers: {
           "content-type": "application/x-www-form-urlencoded",
-          accept: "application/json",
+          accept: "application/json"
         },
         body: form,
-        signal: controller.signal,
+        signal: controller.signal
       }
     );
   } catch (error) {
@@ -5675,49 +5069,38 @@ async function verifyLineIdToken(idToken, nonce, channelId) {
       throw new AppError(
         504,
         "LINE_AUTH_TIMEOUT",
-        "LINE認証の応答に時間がかかっています。再度お試しください。"
+        "LINE\u8A8D\u8A3C\u306E\u5FDC\u7B54\u306B\u6642\u9593\u304C\u304B\u304B\u3063\u3066\u3044\u307E\u3059\u3002\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002"
       );
     }
     throw new AppError(
       502,
       "LINE_AUTH_UNREACHABLE",
-      "LINE認証へ接続できません。少し待って再度お試しください。",
+      "LINE\u8A8D\u8A3C\u3078\u63A5\u7D9A\u3067\u304D\u307E\u305B\u3093\u3002\u5C11\u3057\u5F85\u3063\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002",
       String(error?.message || error)
     );
   } finally {
     clearTimeout(timeoutId);
   }
-
   let claims = null;
   try {
     claims = await response.json();
   } catch {
     claims = null;
   }
-
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  const valid =
-    response.ok &&
-    claims &&
-    claims.iss === "https://access.line.me" &&
-    String(claims.aud) === channelId &&
-    typeof claims.sub === "string" &&
-    /^U[a-fA-F0-9]{32}$/.test(claims.sub) &&
-    Number.isFinite(claims.exp) &&
-    claims.exp > nowSeconds;
-
+  const nowSeconds = Math.floor(Date.now() / 1e3);
+  const valid = response.ok && claims && claims.iss === "https://access.line.me" && String(claims.aud) === channelId && typeof claims.sub === "string" && /^U[a-fA-F0-9]{32}$/.test(claims.sub) && Number.isFinite(claims.exp) && claims.exp > nowSeconds;
   if (!valid) {
     throw new AppError(
       401,
       "INVALID_LINE_ID_TOKEN",
-      "LINE認証の有効期限が切れているか、認証情報が正しくありません。LINEから開き直してください。"
+      "LINE\u8A8D\u8A3C\u306E\u6709\u52B9\u671F\u9650\u304C\u5207\u308C\u3066\u3044\u308B\u304B\u3001\u8A8D\u8A3C\u60C5\u5831\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002LINE\u304B\u3089\u958B\u304D\u76F4\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
   return claims;
 }
-
+__name(verifyLineIdToken, "verifyLineIdToken");
 async function issueSessionToken(session, env) {
-  const now = Math.floor(Date.now() / 1000);
+  const now = Math.floor(Date.now() / 1e3);
   const payload = {
     iss: TOKEN_ISSUER,
     aud: TOKEN_AUDIENCE,
@@ -5728,11 +5111,11 @@ async function issueSessionToken(session, env) {
     role: session.role,
     iat: now,
     exp: now + getTokenTtlSeconds(env),
-    jti: crypto.randomUUID(),
+    jti: crypto.randomUUID()
   };
   const header = {
     alg: "HS256",
-    typ: "JWT",
+    typ: "JWT"
   };
   const headerPart = base64UrlEncodeText(JSON.stringify(header));
   const payloadPart = base64UrlEncodeText(JSON.stringify(payload));
@@ -5747,25 +5130,23 @@ async function issueSessionToken(session, env) {
   }
   return token;
 }
+__name(issueSessionToken, "issueSessionToken");
 async function requireSession(request, env, allowedRoles) {
   assertBaseConfiguration(env, { requireSession: true });
   const authorization = request.headers.get("authorization") || "";
   const match = authorization.match(/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/);
-
   if (!match) {
     throw new AppError(
       401,
       "AUTHENTICATION_REQUIRED",
-      "ログインが必要です。もう一度ログインしてください。"
+      "\u30ED\u30B0\u30A4\u30F3\u304C\u5FC5\u8981\u3067\u3059\u3002\u3082\u3046\u4E00\u5EA6\u30ED\u30B0\u30A4\u30F3\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-
   const token = match[1];
   const [headerPart, payloadPart, signaturePart] = token.split(".");
   let header;
   let payload;
   let signature;
-
   try {
     header = JSON.parse(base64UrlDecodeText(headerPart));
     payload = JSON.parse(base64UrlDecodeText(payloadPart));
@@ -5774,23 +5155,16 @@ async function requireSession(request, env, allowedRoles) {
     throw new AppError(
       401,
       "INVALID_SESSION",
-      "ログイン情報が正しくありません。もう一度ログインしてください。"
+      "\u30ED\u30B0\u30A4\u30F3\u60C5\u5831\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002\u3082\u3046\u4E00\u5EA6\u30ED\u30B0\u30A4\u30F3\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-
-  if (
-    header?.alg !== "HS256" ||
-    header?.typ !== "JWT" ||
-    payload?.iss !== TOKEN_ISSUER ||
-    payload?.aud !== TOKEN_AUDIENCE
-  ) {
+  if (header?.alg !== "HS256" || header?.typ !== "JWT" || payload?.iss !== TOKEN_ISSUER || payload?.aud !== TOKEN_AUDIENCE) {
     throw new AppError(
       401,
       "INVALID_SESSION",
-      "ログイン情報が正しくありません。もう一度ログインしてください。"
+      "\u30ED\u30B0\u30A4\u30F3\u60C5\u5831\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002\u3082\u3046\u4E00\u5EA6\u30ED\u30B0\u30A4\u30F3\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-
   const key = await importHmacKey(env.SESSION_SECRET, ["verify"]);
   const verified = await crypto.subtle.verify(
     "HMAC",
@@ -5798,43 +5172,44 @@ async function requireSession(request, env, allowedRoles) {
     signature,
     encoder.encode(`${headerPart}.${payloadPart}`)
   );
-  const now = Math.floor(Date.now() / 1000);
-
-  if (
-    !verified ||
-    !Number.isFinite(payload.iat) ||
-    !Number.isFinite(payload.exp) ||
-    payload.iat > now + 60 ||
-    payload.exp <= now ||
-    payload.exp - payload.iat > MAX_TOKEN_TTL_SECONDS ||
-    !isUuid(payload.facility_id) ||
-    !["staff", "guardian"].includes(payload.actor_type) ||
-    (
-      payload.actor_id !== null &&
-      !isUuid(payload.actor_id)
-    ) ||
-    typeof payload.sub !== "string" ||
-    !isUuid(payload.jti)
-  ) {
+  const now = Math.floor(Date.now() / 1e3);
+  if (!verified || !Number.isFinite(payload.iat) || !Number.isFinite(payload.exp) || payload.iat > now + 60 || payload.exp <= now || payload.exp - payload.iat > MAX_TOKEN_TTL_SECONDS || !isUuid(payload.facility_id) || !["staff", "guardian"].includes(payload.actor_type) || payload.actor_id !== null && !isUuid(payload.actor_id) || typeof payload.sub !== "string" || !isUuid(payload.jti)) {
     throw new AppError(
       401,
       "SESSION_EXPIRED",
-      "ログインの有効期限が切れました。もう一度ログインしてください。"
+      "\u30ED\u30B0\u30A4\u30F3\u306E\u6709\u52B9\u671F\u9650\u304C\u5207\u308C\u307E\u3057\u305F\u3002\u3082\u3046\u4E00\u5EA6\u30ED\u30B0\u30A4\u30F3\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-
-  if (payload.actor_type === "staff" && isUuid(payload.actor_id)) {
+  // Revalidate tenant and current authority on every authenticated route.
+  const currentFacility = await findFacilityById(env, payload.facility_id);
+  assertFacilityEnvironment(currentFacility, env);
+  if (payload.actor_type === "guardian") {
+    if (payload.role !== "guardian" || !isUuid(payload.actor_id) || payload.sub !== `guardian:${payload.actor_id}`) {
+      throw new AppError(401, "INVALID_SESSION", "家族認証が無効です。");
+    }
+    const gp = new URLSearchParams({select:"id",id:`eq.${payload.actor_id}`,facility_id:`eq.${payload.facility_id}`,is_active:"eq.true",link_status:"eq.approved",limit:"1"});
+    if (currentFacility.environment === "production") gp.set("line_user_id","not.is.null");
+    const current = await supabaseRequest(env, `shuttle_guardians?${gp}`);
+    if (!Array.isArray(current) || !current[0]) throw new AppError(401,"MEMBER_LINK_NOT_APPROVED","家族の連携承認が無効です。");
+  } else if (isUuid(payload.actor_id)) {
+    if (payload.sub !== `staff:${payload.actor_id}` || payload.role === "guardian") throw new AppError(401,"INVALID_SESSION","スタッフ認証が無効です。");
     await assertCurrentStaffSession(env, payload);
+  } else if (payload.role !== "admin" || payload.sub !== `facility:${payload.facility_id}:admin-code`) {
+    throw new AppError(401,"INVALID_SESSION","管理者認証が無効です。");
   }
-
+  // Existing logout audit records revoke non-staff-ID tokens until expiry.
+  if (payload.actor_type === "guardian" || payload.actor_id === null) {
+    const lp = new URLSearchParams({select:"id",facility_id:`eq.${payload.facility_id}`,entity_type:"eq.session",entity_id:`eq.${payload.jti}`,action:"eq.logout",limit:"1"});
+    const revoked = await supabaseRequest(env, `shuttle_audit_logs?${lp}`);
+    if (Array.isArray(revoked) && revoked.length) throw new AppError(401,"SESSION_REVOKED","ログイン情報は無効です。");
+  }
   if (!allowedRoles.includes(payload.role)) {
     throw new AppError(
       403,
       "ROLE_NOT_ALLOWED",
-      "この操作を行う権限がありません。"
+      "\u3053\u306E\u64CD\u4F5C\u3092\u884C\u3046\u6A29\u9650\u304C\u3042\u308A\u307E\u305B\u3093\u3002"
     );
   }
-
   return {
     subject: payload.sub,
     facilityId: payload.facility_id,
@@ -5842,11 +5217,10 @@ async function requireSession(request, env, allowedRoles) {
     actorId: payload.actor_id || null,
     role: payload.role,
     displayName: "",
-    jti: payload.jti,
+    jti: payload.jti
   };
 }
-
-
+__name(requireSession, "requireSession");
 async function registerStaffSession(env, payload) {
   await supabaseRequest(env, "shuttle_staff_sessions", {
     method: "POST",
@@ -5855,20 +5229,14 @@ async function registerStaffSession(env, payload) {
       facility_id: payload.facility_id,
       staff_id: payload.actor_id,
       role: payload.role,
-      issued_at: new Date(payload.iat * 1000).toISOString(),
-      expires_at: new Date(payload.exp * 1000).toISOString(),
+      issued_at: new Date(payload.iat * 1e3).toISOString(),
+      expires_at: new Date(payload.exp * 1e3).toISOString()
     },
-    prefer: "return=minimal",
+    prefer: "return=minimal"
   });
 }
-
-async function revokeStaffSession(
-  env,
-  facilityId,
-  staffId,
-  jti,
-  reason
-) {
+__name(registerStaffSession, "registerStaffSession");
+async function revokeStaffSession(env, facilityId, staffId, jti, reason) {
   const params = new URLSearchParams();
   params.set("id", `eq.${jti}`);
   params.set("facility_id", `eq.${facilityId}`);
@@ -5880,19 +5248,15 @@ async function revokeStaffSession(
     {
       method: "PATCH",
       body: {
-        revoked_at: new Date().toISOString(),
-        revoked_reason: reason,
+        revoked_at: (/* @__PURE__ */ new Date()).toISOString(),
+        revoked_reason: reason
       },
-      prefer: "return=minimal",
+      prefer: "return=minimal"
     }
   );
 }
-
-async function revokeStaffSessionsForAuthorityChange(
-  env,
-  facilityId,
-  staffId
-) {
+__name(revokeStaffSession, "revokeStaffSession");
+async function revokeStaffSessionsForAuthorityChange(env, facilityId, staffId) {
   const params = new URLSearchParams();
   params.set("facility_id", `eq.${facilityId}`);
   params.set("staff_id", `eq.${staffId}`);
@@ -5903,16 +5267,16 @@ async function revokeStaffSessionsForAuthorityChange(
     {
       method: "PATCH",
       body: {
-        revoked_at: new Date().toISOString(),
-        revoked_reason: "staff_authority_changed",
+        revoked_at: (/* @__PURE__ */ new Date()).toISOString(),
+        revoked_reason: "staff_authority_changed"
       },
-      prefer: "return=minimal",
+      prefer: "return=minimal"
     }
   );
 }
-
+__name(revokeStaffSessionsForAuthorityChange, "revokeStaffSessionsForAuthorityChange");
 async function assertCurrentStaffSession(env, payload) {
-  const nowIso = new Date().toISOString();
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   const sessionParams = new URLSearchParams();
   sessionParams.set("select", "id,role,expires_at,revoked_at");
   sessionParams.set("id", `eq.${payload.jti}`);
@@ -5921,14 +5285,12 @@ async function assertCurrentStaffSession(env, payload) {
   sessionParams.set("revoked_at", "is.null");
   sessionParams.set("expires_at", `gt.${nowIso}`);
   sessionParams.set("limit", "1");
-
   const staffParams = new URLSearchParams();
   staffParams.set("select", "id,staff_role,is_active");
   staffParams.set("id", `eq.${payload.actor_id}`);
   staffParams.set("facility_id", `eq.${payload.facility_id}`);
   staffParams.set("is_active", "eq.true");
   staffParams.set("limit", "1");
-
   const [sessionRows, staffRows] = await Promise.all([
     supabaseRequest(
       env,
@@ -5937,25 +5299,18 @@ async function assertCurrentStaffSession(env, payload) {
     supabaseRequest(
       env,
       `shuttle_staff?${staffParams.toString()}`
-    ),
+    )
   ]);
-  const serverSession = Array.isArray(sessionRows)
-    ? sessionRows[0]
-    : null;
+  const serverSession = Array.isArray(sessionRows) ? sessionRows[0] : null;
   const staff = Array.isArray(staffRows) ? staffRows[0] : null;
-
   if (!serverSession) {
     throw new AppError(
       401,
       "SESSION_REVOKED",
-      "ログイン情報は無効になりました。もう一度ログインしてください。"
+      "\u30ED\u30B0\u30A4\u30F3\u60C5\u5831\u306F\u7121\u52B9\u306B\u306A\u308A\u307E\u3057\u305F\u3002\u3082\u3046\u4E00\u5EA6\u30ED\u30B0\u30A4\u30F3\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-  if (
-    !staff ||
-    serverSession.role !== payload.role ||
-    staff.staff_role !== payload.role
-  ) {
+  if (!staff || serverSession.role !== payload.role || staff.staff_role !== payload.role) {
     await revokeStaffSession(
       env,
       payload.facility_id,
@@ -5966,20 +5321,17 @@ async function assertCurrentStaffSession(env, payload) {
     throw new AppError(
       401,
       "STAFF_AUTHORITY_CHANGED",
-      "スタッフ権限が変更されました。もう一度ログインしてください。"
+      "\u30B9\u30BF\u30C3\u30D5\u6A29\u9650\u304C\u5909\u66F4\u3055\u308C\u307E\u3057\u305F\u3002\u3082\u3046\u4E00\u5EA6\u30ED\u30B0\u30A4\u30F3\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
 }
-
+__name(assertCurrentStaffSession, "assertCurrentStaffSession");
 async function writeAuditLog(env, entry) {
   const ip = entry.request.headers.get("cf-connecting-ip") || "";
-  const ipHash = ip
-    ? await shortHmac(env.SESSION_SECRET, `ip:${ip}`)
-    : null;
+  const ipHash = ip ? await shortHmac(env.SESSION_SECRET, `ip:${ip}`) : null;
   const userAgentSummary = sanitizeUserAgent(
     entry.request.headers.get("user-agent") || ""
   );
-
   await supabaseRequest(env, "shuttle_audit_logs", {
     method: "POST",
     body: {
@@ -5993,22 +5345,17 @@ async function writeAuditLog(env, entry) {
       old_data: entry.oldData ?? null,
       new_data: entry.newData ?? null,
       ip_hash: ipHash,
-      user_agent_summary: userAgentSummary || null,
+      user_agent_summary: userAgentSummary || null
     },
-    prefer: "return=minimal",
+    prefer: "return=minimal"
   });
 }
-
-async function enforceRateLimit(
-  request,
-  env,
-  scope,
-  session = null
-) {
+__name(writeAuditLog, "writeAuditLog");
+async function enforceRateLimit(request, env, scope, session = null) {
   if (!env.RATE_LIMITER || typeof env.RATE_LIMITER.limit !== "function") {
+    if (env.APP_ENVIRONMENT === "production") throw new AppError(503,"RATE_LIMITER_REQUIRED","認証保護設定が完了していません。");
     return;
   }
-
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
   const actor = session?.subject || ip;
   const key = await shortHmac(
@@ -6016,36 +5363,24 @@ async function enforceRateLimit(
     `${scope}:${actor}`
   );
   const result = await env.RATE_LIMITER.limit({ key });
-
   if (!result?.success) {
     throw new AppError(
       429,
       "RATE_LIMITED",
-      "操作回数が多いため一時的に制限しています。少し待って再度お試しください。"
+      "\u64CD\u4F5C\u56DE\u6570\u304C\u591A\u3044\u305F\u3081\u4E00\u6642\u7684\u306B\u5236\u9650\u3057\u3066\u3044\u307E\u3059\u3002\u5C11\u3057\u5F85\u3063\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002"
     );
   }
 }
-
+__name(enforceRateLimit, "enforceRateLimit");
 async function verifyPbkdf2Pin(pin, storedHash, sessionSecret) {
   const parts = storedHash.split("$");
-
-  if (
-    parts.length !== 4 ||
-    parts[0] !== "pbkdf2-sha256" ||
-    !/^[0-9]+$/.test(parts[1])
-  ) {
+  if (parts.length !== 4 || parts[0] !== "pbkdf2-sha256" || !/^[0-9]+$/.test(parts[1])) {
     return false;
   }
-
   const iterations = Number(parts[1]);
-  if (
-    !Number.isInteger(iterations) ||
-    iterations < 100000 ||
-    iterations > PIN_PBKDF2_ITERATIONS
-  ) {
+  if (!Number.isInteger(iterations) || iterations < 1e5 || iterations > PIN_PBKDF2_ITERATIONS) {
     return false;
   }
-
   let salt;
   let expectedHash;
   try {
@@ -6054,11 +5389,9 @@ async function verifyPbkdf2Pin(pin, storedHash, sessionSecret) {
   } catch {
     return false;
   }
-
   if (salt.byteLength < 16 || expectedHash.byteLength !== 32) {
     return false;
   }
-
   const keyMaterial = await crypto.subtle.importKey(
     "raw",
     pinSecretMaterial(pin, sessionSecret),
@@ -6071,7 +5404,7 @@ async function verifyPbkdf2Pin(pin, storedHash, sessionSecret) {
       name: "PBKDF2",
       hash: "SHA-256",
       salt,
-      iterations,
+      iterations
     },
     keyMaterial,
     256
@@ -6081,7 +5414,7 @@ async function verifyPbkdf2Pin(pin, storedHash, sessionSecret) {
     expectedHash
   );
 }
-
+__name(verifyPbkdf2Pin, "verifyPbkdf2Pin");
 async function hashPbkdf2Pin(pin, sessionSecret) {
   const iterations = PIN_PBKDF2_ITERATIONS;
   const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -6097,7 +5430,7 @@ async function hashPbkdf2Pin(pin, sessionSecret) {
       name: "PBKDF2",
       hash: "SHA-256",
       salt,
-      iterations,
+      iterations
     },
     keyMaterial,
     256
@@ -6106,32 +5439,32 @@ async function hashPbkdf2Pin(pin, sessionSecret) {
     "pbkdf2-sha256",
     String(iterations),
     base64UrlEncodeBytes(salt),
-    base64UrlEncodeBytes(new Uint8Array(bits)),
+    base64UrlEncodeBytes(new Uint8Array(bits))
   ].join("$");
 }
-
+__name(hashPbkdf2Pin, "hashPbkdf2Pin");
 function pinSecretMaterial(pin, sessionSecret) {
   if (typeof sessionSecret !== "string" || sessionSecret.length < 32) {
     throw new AppError(
       503,
       "SESSION_SECRET_NOT_CONFIGURED",
-      "セッション秘密情報が設定されていません。"
+      "\u30BB\u30C3\u30B7\u30E7\u30F3\u79D8\u5BC6\u60C5\u5831\u304C\u8A2D\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002"
     );
   }
-  return encoder.encode(`${pin}\u0000${sessionSecret}`);
+  return encoder.encode(`${pin}\0${sessionSecret}`);
 }
-
+__name(pinSecretMaterial, "pinSecretMaterial");
 async function constantTimeTextEqual(left, right) {
   const [leftHash, rightHash] = await Promise.all([
     crypto.subtle.digest("SHA-256", encoder.encode(left)),
-    crypto.subtle.digest("SHA-256", encoder.encode(right)),
+    crypto.subtle.digest("SHA-256", encoder.encode(right))
   ]);
   return constantTimeBytesEqual(
     new Uint8Array(leftHash),
     new Uint8Array(rightHash)
   );
 }
-
+__name(constantTimeTextEqual, "constantTimeTextEqual");
 function constantTimeBytesEqual(left, right) {
   if (left.byteLength !== right.byteLength) {
     return false;
@@ -6142,54 +5475,49 @@ function constantTimeBytesEqual(left, right) {
   }
   return difference === 0;
 }
-
+__name(constantTimeBytesEqual, "constantTimeBytesEqual");
 async function importHmacKey(secret, usages) {
   return await crypto.subtle.importKey(
     "raw",
     encoder.encode(secret),
     {
       name: "HMAC",
-      hash: "SHA-256",
+      hash: "SHA-256"
     },
     false,
     usages
   );
 }
-
+__name(importHmacKey, "importHmacKey");
 async function hmacSign(secret, data) {
   const key = await importHmacKey(secret, ["sign"]);
   const signature = await crypto.subtle.sign("HMAC", key, data);
   return new Uint8Array(signature);
 }
-
+__name(hmacSign, "hmacSign");
 async function shortHmac(secret, value) {
   const bytes = await hmacSign(secret, encoder.encode(value));
-  return Array.from(bytes.slice(0, 16))
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
+  return Array.from(bytes.slice(0, 16)).map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
-
+__name(shortHmac, "shortHmac");
 function base64UrlEncodeText(text) {
   return base64UrlEncodeBytes(encoder.encode(text));
 }
-
+__name(base64UrlEncodeText, "base64UrlEncodeText");
 function base64UrlEncodeBytes(bytes) {
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 8192) {
     const chunk = bytes.subarray(offset, offset + 8192);
     binary += String.fromCharCode(...chunk);
   }
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/g, "");
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
-
+__name(base64UrlEncodeBytes, "base64UrlEncodeBytes");
 function base64UrlDecodeBytes(value) {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) {
     throw new Error("invalid_base64url");
   }
-  const padding = "=".repeat((4 - (value.length % 4)) % 4);
+  const padding = "=".repeat((4 - value.length % 4) % 4);
   const binary = atob(
     value.replace(/-/g, "+").replace(/_/g, "/") + padding
   );
@@ -6199,52 +5527,39 @@ function base64UrlDecodeBytes(value) {
   }
   return bytes;
 }
-
+__name(base64UrlDecodeBytes, "base64UrlDecodeBytes");
 function base64UrlDecodeText(value) {
   return decoder.decode(base64UrlDecodeBytes(value));
 }
-
+__name(base64UrlDecodeText, "base64UrlDecodeText");
 function getTokenTtlSeconds(env) {
   const configured = Number(env.SESSION_TTL_SECONDS);
-  if (
-    Number.isInteger(configured) &&
-    configured >= MIN_TOKEN_TTL_SECONDS &&
-    configured <= MAX_TOKEN_TTL_SECONDS
-  ) {
+  if (Number.isInteger(configured) && configured >= MIN_TOKEN_TTL_SECONDS && configured <= MAX_TOKEN_TTL_SECONDS) {
     return configured;
   }
   return DEFAULT_TOKEN_TTL_SECONDS;
 }
-
+__name(getTokenTtlSeconds, "getTokenTtlSeconds");
 async function readJsonObject(request, options = {}) {
   const { allowEmpty = false } = options;
   const contentLength = Number(
     request.headers.get("content-length") || "0"
   );
-
-  if (
-    Number.isFinite(contentLength) &&
-    contentLength > MAX_JSON_BYTES
-  ) {
+  if (Number.isFinite(contentLength) && contentLength > MAX_JSON_BYTES) {
     throw new AppError(
       413,
       "REQUEST_TOO_LARGE",
-      "送信内容が大きすぎます。入力内容を減らしてください。"
+      "\u9001\u4FE1\u5185\u5BB9\u304C\u5927\u304D\u3059\u304E\u307E\u3059\u3002\u5165\u529B\u5185\u5BB9\u3092\u6E1B\u3089\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-
-  const contentType = (
-    request.headers.get("content-type") || ""
-  ).split(";")[0].trim().toLowerCase();
-
+  const contentType = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
   if (contentType !== "application/json") {
     throw new AppError(
       415,
       "JSON_REQUIRED",
-      "送信形式が正しくありません。画面を再読み込みしてください。"
+      "\u9001\u4FE1\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002\u753B\u9762\u3092\u518D\u8AAD\u307F\u8FBC\u307F\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-
   const text = await request.text();
   if (!text.trim()) {
     if (allowEmpty) {
@@ -6253,17 +5568,16 @@ async function readJsonObject(request, options = {}) {
     throw new AppError(
       400,
       "EMPTY_REQUEST",
-      "入力内容がありません。"
+      "\u5165\u529B\u5185\u5BB9\u304C\u3042\u308A\u307E\u305B\u3093\u3002"
     );
   }
   if (encoder.encode(text).byteLength > MAX_JSON_BYTES) {
     throw new AppError(
       413,
       "REQUEST_TOO_LARGE",
-      "送信内容が大きすぎます。入力内容を減らしてください。"
+      "\u9001\u4FE1\u5185\u5BB9\u304C\u5927\u304D\u3059\u304E\u307E\u3059\u3002\u5165\u529B\u5185\u5BB9\u3092\u6E1B\u3089\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-
   let body;
   try {
     body = JSON.parse(text);
@@ -6271,239 +5585,206 @@ async function readJsonObject(request, options = {}) {
     throw new AppError(
       400,
       "INVALID_JSON",
-      "送信内容を読み取れません。画面を再読み込みしてください。"
+      "\u9001\u4FE1\u5185\u5BB9\u3092\u8AAD\u307F\u53D6\u308C\u307E\u305B\u3093\u3002\u753B\u9762\u3092\u518D\u8AAD\u307F\u8FBC\u307F\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
-  if (
-    !body ||
-    typeof body !== "object" ||
-    Array.isArray(body)
-  ) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new AppError(
       400,
       "JSON_OBJECT_REQUIRED",
-      "入力内容の形式が正しくありません。"
+      "\u5165\u529B\u5185\u5BB9\u306E\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002"
     );
   }
   return body;
 }
-
+__name(readJsonObject, "readJsonObject");
 function requireFacilityCode(value) {
-  const code = requireString(value, "事業所コード", 3, 64);
+  const code = requireString(value, "\u4E8B\u696D\u6240\u30B3\u30FC\u30C9", 3, 64);
   if (!/^[a-z0-9][a-z0-9_-]{2,63}$/.test(code)) {
     throw new AppError(
       400,
       "INVALID_FACILITY_CODE",
-      "事業所コードの形式が正しくありません。"
+      "\u4E8B\u696D\u6240\u30B3\u30FC\u30C9\u306E\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002"
     );
   }
   return code;
 }
-
+__name(requireFacilityCode, "requireFacilityCode");
 function requireString(value, label, minLength, maxLength) {
   if (typeof value !== "string") {
     throw new AppError(
       400,
       "REQUIRED_FIELD",
-      `${label}を入力してください。`
+      `${label}\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002`
     );
   }
   const normalized = value.trim();
-  if (
-    normalized.length < minLength ||
-    normalized.length > maxLength
-  ) {
+  if (normalized.length < minLength || normalized.length > maxLength) {
     throw new AppError(
       400,
       "INVALID_FIELD_LENGTH",
-      `${label}の文字数を確認してください。`
+      `${label}\u306E\u6587\u5B57\u6570\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002`
     );
   }
   return normalized;
 }
-
+__name(requireString, "requireString");
 function optionalString(value, label, minLength, maxLength) {
-  if (value === undefined || value === null || value === "") {
+  if (value === void 0 || value === null || value === "") {
     return null;
   }
   return requireString(value, label, minLength, maxLength);
 }
-
+__name(optionalString, "optionalString");
 function requireCode(value, label, maxLength = 64) {
   const code = requireString(value, label, 1, maxLength);
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(code)) {
     throw new AppError(
       400,
       "INVALID_CODE",
-      `${label}は半角英数字・ハイフン・アンダーバーで入力してください。`
+      `${label}\u306F\u534A\u89D2\u82F1\u6570\u5B57\u30FB\u30CF\u30A4\u30D5\u30F3\u30FB\u30A2\u30F3\u30C0\u30FC\u30D0\u30FC\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002`
     );
   }
   return code;
 }
-
+__name(requireCode, "requireCode");
 function optionalLoginId(value) {
-  const loginId = optionalString(value, "ログインID", 3, 100);
-  if (
-    loginId &&
-    !/^[A-Za-z0-9._@-]{3,100}$/.test(loginId)
-  ) {
+  const loginId = optionalString(value, "\u30ED\u30B0\u30A4\u30F3ID", 3, 100);
+  if (loginId && !/^[A-Za-z0-9._@-]{3,100}$/.test(loginId)) {
     throw new AppError(
       400,
       "INVALID_LOGIN_ID",
-      "ログインIDは半角英数字と記号（._@-）で入力してください。"
+      "\u30ED\u30B0\u30A4\u30F3ID\u306F\u534A\u89D2\u82F1\u6570\u5B57\u3068\u8A18\u53F7\uFF08._@-\uFF09\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
   return loginId;
 }
-
+__name(optionalLoginId, "optionalLoginId");
 function optionalPin(value) {
-  if (value === undefined || value === null || value === "") {
+  if (value === void 0 || value === null || value === "") {
     return null;
   }
-  const pin = requireString(value, "暗証番号", 4, 12);
+  const pin = requireString(value, "\u6697\u8A3C\u756A\u53F7", 4, 12);
   if (!/^[0-9]{4,12}$/.test(pin)) {
     throw new AppError(
       400,
       "INVALID_PIN",
-      "暗証番号は4～12桁の半角数字で入力してください。"
+      "\u6697\u8A3C\u756A\u53F7\u306F4\uFF5E12\u6841\u306E\u534A\u89D2\u6570\u5B57\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
   return pin;
 }
-
+__name(optionalPin, "optionalPin");
 function requireUuid(value, label) {
   if (!isUuid(value)) {
     throw new AppError(
       400,
       "INVALID_UUID",
-      `${label}の形式が正しくありません。`
+      `${label}\u306E\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002`
     );
   }
   return value.toLowerCase();
 }
-
+__name(requireUuid, "requireUuid");
 function optionalUuid(value, label) {
-  if (value === undefined || value === null || value === "") {
+  if (value === void 0 || value === null || value === "") {
     return null;
   }
   return requireUuid(value, label);
 }
-
+__name(optionalUuid, "optionalUuid");
 function requireBoolean(value, label) {
   if (typeof value !== "boolean") {
     throw new AppError(
       400,
       "INVALID_BOOLEAN",
-      `${label}の指定が正しくありません。`
+      `${label}\u306E\u6307\u5B9A\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002`
     );
   }
   return value;
 }
-
+__name(requireBoolean, "requireBoolean");
 function optionalBoolean(value, defaultValue, label) {
-  if (value === undefined || value === null) {
+  if (value === void 0 || value === null) {
     return defaultValue;
   }
   return requireBoolean(value, label);
 }
-
+__name(optionalBoolean, "optionalBoolean");
 function requireInteger(value, label, minimum, maximum) {
   const number = Number(value);
-  if (
-    !Number.isInteger(number) ||
-    number < minimum ||
-    number > maximum
-  ) {
+  if (!Number.isInteger(number) || number < minimum || number > maximum) {
     throw new AppError(
       400,
       "INVALID_INTEGER",
-      `${label}の数値を確認してください。`
+      `${label}\u306E\u6570\u5024\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002`
     );
   }
   return number;
 }
-
+__name(requireInteger, "requireInteger");
 function optionalNumber(value, label, minimum, maximum) {
-  if (value === undefined || value === null || value === "") {
+  if (value === void 0 || value === null || value === "") {
     return null;
   }
   const number = Number(value);
-  if (
-    !Number.isFinite(number) ||
-    number < minimum ||
-    number > maximum
-  ) {
+  if (!Number.isFinite(number) || number < minimum || number > maximum) {
     throw new AppError(
       400,
       "INVALID_NUMBER",
-      `${label}の数値を確認してください。`
+      `${label}\u306E\u6570\u5024\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002`
     );
   }
   return number;
 }
-
+__name(optionalNumber, "optionalNumber");
 function requireEnum(value, label, allowedValues) {
-  if (
-    typeof value !== "string" ||
-    !allowedValues.includes(value)
-  ) {
+  if (typeof value !== "string" || !allowedValues.includes(value)) {
     throw new AppError(
       400,
       "INVALID_ENUM",
-      `${label}の選択内容が正しくありません。`
+      `${label}\u306E\u9078\u629E\u5185\u5BB9\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002`
     );
   }
   return value;
 }
-
-function optionalEnum(
-  value,
-  label,
-  allowedValues,
-  defaultValue = null
-) {
-  if (value === undefined || value === null || value === "") {
+__name(requireEnum, "requireEnum");
+function optionalEnum(value, label, allowedValues, defaultValue = null) {
+  if (value === void 0 || value === null || value === "") {
     return defaultValue;
   }
   return requireEnum(value, label, allowedValues);
 }
-
+__name(optionalEnum, "optionalEnum");
 function requireDate(value, label) {
-  if (
-    typeof value !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(value)
-  ) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw new AppError(
       400,
       "INVALID_DATE",
-      `${label}をYYYY-MM-DD形式で入力してください。`
+      `${label}\u3092YYYY-MM-DD\u5F62\u5F0F\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002`
     );
   }
   const [year, month, day] = value.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day
-  ) {
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
     throw new AppError(
       400,
       "INVALID_DATE",
-      `${label}に存在しない日付が指定されています。`
+      `${label}\u306B\u5B58\u5728\u3057\u306A\u3044\u65E5\u4ED8\u304C\u6307\u5B9A\u3055\u308C\u3066\u3044\u307E\u3059\u3002`
     );
   }
   return value;
 }
-
+__name(requireDate, "requireDate");
 function optionalDate(value, label) {
-  if (value === undefined || value === null || value === "") {
+  if (value === void 0 || value === null || value === "") {
     return null;
   }
   return requireDate(value, label);
 }
-
+__name(optionalDate, "optionalDate");
 function assertNotPastJstDate(value, message) {
-  if (value < jstDateString(new Date())) {
+  if (value < jstDateString(/* @__PURE__ */ new Date())) {
     throw new AppError(
       400,
       "PAST_SERVICE_DATE",
@@ -6511,30 +5792,24 @@ function assertNotPastJstDate(value, message) {
     );
   }
 }
-
+__name(assertNotPastJstDate, "assertNotPastJstDate");
 function requireTime(value, label) {
-  if (
-    typeof value !== "string" ||
-    !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value)
-  ) {
+  if (typeof value !== "string" || !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value)) {
     throw new AppError(
       400,
       "INVALID_TIME",
-      `${label}を時刻形式で入力してください。`
+      `${label}\u3092\u6642\u523B\u5F62\u5F0F\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002`
     );
   }
   return value.length === 5 ? `${value}:00` : value;
 }
-
+__name(requireTime, "requireTime");
 function requireIsoTimestamp(value, label) {
-  if (
-    typeof value !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}T/.test(value)
-  ) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(value)) {
     throw new AppError(
       400,
       "INVALID_TIMESTAMP",
-      `${label}の日時形式が正しくありません。`
+      `${label}\u306E\u65E5\u6642\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002`
     );
   }
   const date = new Date(value);
@@ -6542,28 +5817,25 @@ function requireIsoTimestamp(value, label) {
     throw new AppError(
       400,
       "INVALID_TIMESTAMP",
-      `${label}の日時形式が正しくありません。`
+      `${label}\u306E\u65E5\u6642\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002`
     );
   }
-  // Supabase/PostgreSQLのtimestamptzはマイクロ秒精度を返す場合がある。
-  // Date#toISOString()へ変換するとミリ秒精度に切り詰められ、
-  // updated_atの楽観ロック比較が同一値でも不一致になるため原文を保持する。
   return value;
 }
-
+__name(requireIsoTimestamp, "requireIsoTimestamp");
 function optionalIsoTimestamp(value, label) {
-  if (value === undefined || value === null || value === "") {
+  if (value === void 0 || value === null || value === "") {
     return null;
   }
   return requireIsoTimestamp(value, label);
 }
-
+__name(optionalIsoTimestamp, "optionalIsoTimestamp");
 function requirePhone(value, label) {
   if (typeof value !== "string") {
     throw new AppError(
       400,
       "PHONE_REQUIRED",
-      `${label}を入力してください。`
+      `${label}\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002`
     );
   }
   const phone = value.trim();
@@ -6571,25 +5843,26 @@ function requirePhone(value, label) {
     throw new AppError(
       400,
       "INVALID_PHONE",
-      `${label}は日本国内の電話番号で入力してください。`
+      `${label}\u306F\u65E5\u672C\u56FD\u5185\u306E\u96FB\u8A71\u756A\u53F7\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002`
     );
   }
   return phone;
 }
-
+__name(requirePhone, "requirePhone");
 function optionalPhone(value, label) {
-  if (value === undefined || value === null || value === "") {
+  if (value === void 0 || value === null || value === "") {
     return null;
   }
   return requirePhone(value, label);
 }
-
+__name(optionalPhone, "optionalPhone");
 function normalizeJapanesePhone(value) {
   if (typeof value !== "string") {
     return null;
   }
-  const halfWidth = value.replace(/[０-９]/g, (digit) =>
-    String.fromCharCode(digit.charCodeAt(0) - 0xfee0)
+  const halfWidth = value.replace(
+    /[０-９]/g,
+    (digit) => String.fromCharCode(digit.charCodeAt(0) - 65248)
   );
   let digits = halfWidth.replace(/[^0-9]/g, "");
   if (digits.startsWith("0081") && digits.length >= 13) {
@@ -6599,29 +5872,25 @@ function normalizeJapanesePhone(value) {
   }
   return /^0[0-9]{9,10}$/.test(digits) ? digits : null;
 }
-
+__name(normalizeJapanesePhone, "normalizeJapanesePhone");
 function requirePlainObject(value, label) {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value)
-  ) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new AppError(
       400,
       "INVALID_OBJECT",
-      `${label}の形式が正しくありません。`
+      `${label}\u306E\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002`
     );
   }
   return value;
 }
-
+__name(requirePlainObject, "requirePlainObject");
 function requireOptionalPlainObject(value, label) {
-  if (value === undefined || value === null) {
+  if (value === void 0 || value === null) {
     return {};
   }
   return requirePlainObject(value, label);
 }
-
+__name(requireOptionalPlainObject, "requireOptionalPlainObject");
 function validateRequestedChanges(requestType, value, label) {
   const input = requirePlainObject(value, label);
   const allowedByType = {
@@ -6629,12 +5898,12 @@ function validateRequestedChanges(requestType, value, label) {
     time_change: [
       "requestedPickupTime",
       "requestedDropoffTime",
-      "note",
+      "note"
     ],
     location_change: [
       "pickupLocationId",
       "dropoffLocationId",
-      "note",
+      "note"
     ],
     one_way: ["direction", "note"],
     temporary_use: [
@@ -6643,9 +5912,9 @@ function validateRequestedChanges(requestType, value, label) {
       "dropoffLocationId",
       "requestedPickupTime",
       "requestedDropoffTime",
-      "note",
+      "note"
     ],
-    other: ["note"],
+    other: ["note"]
   };
   const allowed = allowedByType[requestType] || [];
   const output = {};
@@ -6654,85 +5923,79 @@ function validateRequestedChanges(requestType, value, label) {
       throw new AppError(
         400,
         "INVALID_CHANGE_FIELD",
-        "変更内容に対応していない項目が含まれています。"
+        "\u5909\u66F4\u5185\u5BB9\u306B\u5BFE\u5FDC\u3057\u3066\u3044\u306A\u3044\u9805\u76EE\u304C\u542B\u307E\u308C\u3066\u3044\u307E\u3059\u3002"
       );
     }
     if (["pickupLocationId", "dropoffLocationId"].includes(key)) {
-      output[key] = requireUuid(rawValue, "乗降場所ID");
-    } else if (
-      ["requestedPickupTime", "requestedDropoffTime"].includes(key)
-    ) {
-      output[key] = requireTime(rawValue, "希望時刻");
+      output[key] = requireUuid(rawValue, "\u4E57\u964D\u5834\u6240ID");
+    } else if (["requestedPickupTime", "requestedDropoffTime"].includes(key)) {
+      output[key] = requireTime(rawValue, "\u5E0C\u671B\u6642\u523B");
     } else if (key === "direction") {
       output[key] = requireEnum(
         rawValue,
-        "対象便",
+        "\u5BFE\u8C61\u4FBF",
         ["pickup", "dropoff", "both"]
       );
     } else if (key === "serviceType") {
       output[key] = requireEnum(
         rawValue,
-        "送迎区分",
+        "\u9001\u8FCE\u533A\u5206",
         ["pickup", "dropoff", "transfer"]
       );
     } else {
-      output[key] = requireString(rawValue, "変更理由・備考", 1, 1000);
+      output[key] = requireString(rawValue, "\u5909\u66F4\u7406\u7531\u30FB\u5099\u8003", 1, 1e3);
     }
   }
   if (Object.keys(output).length === 0) {
     throw new AppError(
       400,
       "CHANGE_DETAILS_REQUIRED",
-      "変更内容を入力してください。"
+      "\u5909\u66F4\u5185\u5BB9\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
   return output;
 }
-
+__name(validateRequestedChanges, "validateRequestedChanges");
 function optionalSearchQuery(value) {
-  if (value === undefined || value === null || value.trim() === "") {
+  if (value === void 0 || value === null || value.trim() === "") {
     return null;
   }
-  const query = requireString(value, "検索文字", 1, 50);
+  const query = requireString(value, "\u691C\u7D22\u6587\u5B57", 1, 50);
   if (!/^[\p{L}\p{N}\sー々・._@+\-]+$/u.test(query)) {
     throw new AppError(
       400,
       "INVALID_SEARCH_QUERY",
-      "検索文字に使用できない記号が含まれています。"
+      "\u691C\u7D22\u6587\u5B57\u306B\u4F7F\u7528\u3067\u304D\u306A\u3044\u8A18\u53F7\u304C\u542B\u307E\u308C\u3066\u3044\u307E\u3059\u3002"
     );
   }
   return query;
 }
-
+__name(optionalSearchQuery, "optionalSearchQuery");
 function escapePostgrestSearch(value) {
   return value.replace(/\\/g, "\\\\").replace(/_/g, "\\_");
 }
-
+__name(escapePostgrestSearch, "escapePostgrestSearch");
 function getQueryLimit(request, defaultValue, maximum) {
   const raw = new URL(request.url).searchParams.get("limit");
   if (raw === null || raw === "") {
     return defaultValue;
   }
-  return requireInteger(raw, "表示件数", 1, maximum);
+  return requireInteger(raw, "\u8868\u793A\u4EF6\u6570", 1, maximum);
 }
-
+__name(getQueryLimit, "getQueryLimit");
 function requireIdempotencyKey(request, body = {}) {
   const headerValue = request.headers.get("idempotency-key");
   const bodyValue = body.idempotencyKey;
-  if (
-    headerValue &&
-    bodyValue &&
-    headerValue.trim() !== String(bodyValue).trim()
-  ) {
+  if (headerValue && bodyValue && headerValue.trim() !== String(bodyValue).trim()) {
     throw new AppError(
       400,
       "IDEMPOTENCY_KEY_MISMATCH",
-      "二重送信防止キーが一致しません。画面を更新してください。"
+      "\u4E8C\u91CD\u9001\u4FE1\u9632\u6B62\u30AD\u30FC\u304C\u4E00\u81F4\u3057\u307E\u305B\u3093\u3002\u753B\u9762\u3092\u66F4\u65B0\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
   const key = requireString(
     headerValue || bodyValue,
-    "二重送信防止キー",
+    "\u4E8C\u91CD\u9001\u4FE1\u9632\u6B62\u30AD\u30FC",
     8,
     200
   );
@@ -6740,70 +6003,65 @@ function requireIdempotencyKey(request, body = {}) {
     throw new AppError(
       400,
       "INVALID_IDEMPOTENCY_KEY",
-      "二重送信防止キーの形式が正しくありません。"
+      "\u4E8C\u91CD\u9001\u4FE1\u9632\u6B62\u30AD\u30FC\u306E\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002"
     );
   }
   return key;
 }
-
+__name(requireIdempotencyKey, "requireIdempotencyKey");
 function requireStaffActor(session) {
   if (session.actorType !== "staff" || !isUuid(session.actorId)) {
     throw new AppError(
       403,
       "STAFF_LOGIN_REQUIRED",
-      "この操作にはスタッフIDでのログインが必要です。"
+      "\u3053\u306E\u64CD\u4F5C\u306B\u306F\u30B9\u30BF\u30C3\u30D5ID\u3067\u306E\u30ED\u30B0\u30A4\u30F3\u304C\u5FC5\u8981\u3067\u3059\u3002"
     );
   }
   return session.actorId;
 }
-
+__name(requireStaffActor, "requireStaffActor");
 function assertHasChanges(changes) {
   if (!changes || Object.keys(changes).length === 0) {
     throw new AppError(
       400,
       "NO_CHANGES",
-      "変更する内容を入力してください。"
+      "\u5909\u66F4\u3059\u308B\u5185\u5BB9\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
     );
   }
 }
-
+__name(assertHasChanges, "assertHasChanges");
 function staleUpdateError() {
   return new AppError(
     409,
     "STALE_UPDATE",
-    "ほかの画面で先に更新されています。画面を更新してからもう一度操作してください。"
+    "\u307B\u304B\u306E\u753B\u9762\u3067\u5148\u306B\u66F4\u65B0\u3055\u308C\u3066\u3044\u307E\u3059\u3002\u753B\u9762\u3092\u66F4\u65B0\u3057\u3066\u304B\u3089\u3082\u3046\u4E00\u5EA6\u64CD\u4F5C\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
   );
 }
-
+__name(staleUpdateError, "staleUpdateError");
 function jstDateString(date) {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Tokyo",
     year: "numeric",
     month: "2-digit",
-    day: "2-digit",
+    day: "2-digit"
   }).format(date);
 }
-
+__name(jstDateString, "jstDateString");
 function isUuid(value) {
-  return typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
-
+__name(isUuid, "isUuid");
 function sanitizeUserAgent(value) {
-  return value
-    .replace(/[\u0000-\u001F\u007F]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 200);
+  return value.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
 }
-
+__name(sanitizeUserAgent, "sanitizeUserAgent");
 function normalizePath(pathname) {
   if (pathname === "/") {
     return "/";
   }
   return pathname.replace(/\/{2,}/g, "/").replace(/\/+$/g, "");
 }
-
+__name(normalizePath, "normalizePath");
 function parseAllowedOrigins(value) {
   if (typeof value !== "string") {
     return [];
@@ -6816,19 +6074,15 @@ function parseAllowedOrigins(value) {
     }
     try {
       const url = new URL(candidate);
-      if (
-        url.protocol === "https:" &&
-        url.origin === candidate.replace(/\/$/, "")
-      ) {
+      if (url.protocol === "https:" && url.origin === candidate.replace(/\/$/, "")) {
         origins.push(url.origin);
       }
     } catch {
-      // 不正な値は許可元として採用しない。
     }
   }
   return [...new Set(origins)];
 }
-
+__name(parseAllowedOrigins, "parseAllowedOrigins");
 function resolveCorsOrigin(origin, allowedOriginsValue) {
   if (!origin) {
     return null;
@@ -6841,11 +6095,9 @@ function resolveCorsOrigin(origin, allowedOriginsValue) {
   }
   return parseAllowedOrigins(allowedOriginsValue).includes(
     normalizedOrigin
-  )
-    ? normalizedOrigin
-    : null;
+  ) ? normalizedOrigin : null;
 }
-
+__name(resolveCorsOrigin, "resolveCorsOrigin");
 function responseHeaders(corsOrigin, requestId, preflight = false) {
   const headers = new Headers({
     "content-type": "application/json; charset=utf-8",
@@ -6856,9 +6108,8 @@ function responseHeaders(corsOrigin, requestId, preflight = false) {
     "referrer-policy": "no-referrer",
     "permissions-policy": "camera=(), microphone=(), geolocation=()",
     "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
-    "x-request-id": requestId,
+    "x-request-id": requestId
   });
-
   if (corsOrigin) {
     headers.set("access-control-allow-origin", corsOrigin);
     headers.set("vary", "Origin");
@@ -6876,55 +6127,39 @@ function responseHeaders(corsOrigin, requestId, preflight = false) {
   }
   return headers;
 }
-
-function successResponse(
-  payload,
-  status,
-  corsOrigin,
-  requestId
-) {
+__name(responseHeaders, "responseHeaders");
+function successResponse(payload, status, corsOrigin, requestId) {
   return new Response(
     JSON.stringify({
       ok: true,
       ...payload,
-      requestId,
+      requestId
     }),
     {
       status,
-      headers: responseHeaders(corsOrigin, requestId),
+      headers: responseHeaders(corsOrigin, requestId)
     }
   );
 }
-
-function errorResponse(
-  status,
-  code,
-  message,
-  corsOrigin,
-  requestId
-) {
+__name(successResponse, "successResponse");
+function errorResponse(status, code, message, corsOrigin, requestId) {
   return new Response(
     JSON.stringify({
       ok: false,
       error: {
         code,
-        message,
+        message
       },
-      requestId,
+      requestId
     }),
     {
       status,
-      headers: responseHeaders(corsOrigin, requestId),
+      headers: responseHeaders(corsOrigin, requestId)
     }
   );
 }
-
-function routeNotFoundResponse(
-  method,
-  path,
-  corsOrigin,
-  requestId
-) {
+__name(errorResponse, "errorResponse");
+function routeNotFoundResponse(method, path, corsOrigin, requestId) {
   const knownMethods = {
     "/health": ["GET"],
     "/v1/system/version": ["GET"],
@@ -6947,9 +6182,8 @@ function routeNotFoundResponse(
     "/v1/runs": ["GET"],
     "/v1/runs/generate": ["POST"],
     "/v1/change-requests": ["GET", "POST"],
-    "/v1/dashboard/today": ["GET"],
+    "/v1/dashboard/today": ["GET"]
   };
-
   let allowed = knownMethods[path] || null;
   const dynamicMethods = [
     [/^\/v1\/staff\/[0-9a-f-]{36}$/i, ["PATCH"]],
@@ -6959,20 +6193,20 @@ function routeNotFoundResponse(
     [/^\/v1\/locations\/[0-9a-f-]{36}$/i, ["PATCH"]],
     [
       /^\/v1\/regular-schedules\/[0-9a-f-]{36}$/i,
-      ["PATCH"],
+      ["PATCH"]
     ],
     [/^\/v1\/runs\/[0-9a-f-]{36}$/i, ["GET", "PATCH"]],
     [/^\/v1\/runs\/[0-9a-f-]{36}\/staff$/i, ["POST"]],
     [
       /^\/v1\/runs\/[0-9a-f-]{36}\/staff\/remove$/i,
-      ["POST"],
+      ["POST"]
     ],
     [/^\/v1\/stops\/[0-9a-f-]{36}\/events$/i, ["POST"]],
     [/^\/v1\/stops\/[0-9a-f-]{36}\/correct$/i, ["POST"]],
     [
       /^\/v1\/change-requests\/[0-9a-f-]{36}\/review$/i,
-      ["POST"],
-    ],
+      ["POST"]
+    ]
   ];
   if (!allowed) {
     for (const [pattern, methods] of dynamicMethods) {
@@ -6982,28 +6216,26 @@ function routeNotFoundResponse(
       }
     }
   }
-
   if (allowed && !allowed.includes(method)) {
     const response = errorResponse(
       405,
       "METHOD_NOT_ALLOWED",
-      "この操作方法には対応していません。",
+      "\u3053\u306E\u64CD\u4F5C\u65B9\u6CD5\u306B\u306F\u5BFE\u5FDC\u3057\u3066\u3044\u307E\u305B\u3093\u3002",
       corsOrigin,
       requestId
     );
     response.headers.set("allow", allowed.join(", "));
     return response;
   }
-
   return errorResponse(
     404,
     "NOT_FOUND",
-    "指定されたAPIが見つかりません。",
+    "\u6307\u5B9A\u3055\u308C\u305FAPI\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002",
     corsOrigin,
     requestId
   );
 }
-
+__name(routeNotFoundResponse, "routeNotFoundResponse");
 function normalizeError(error) {
   if (error instanceof AppError) {
     return error;
@@ -7011,11 +6243,11 @@ function normalizeError(error) {
   return new AppError(
     500,
     "INTERNAL_ERROR",
-    "処理中にエラーが発生しました。少し待って再度お試しください。",
+    "\u51E6\u7406\u4E2D\u306B\u30A8\u30E9\u30FC\u304C\u767A\u751F\u3057\u307E\u3057\u305F\u3002\u5C11\u3057\u5F85\u3063\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002",
     String(error?.stack || error?.message || error)
   );
 }
-
+__name(normalizeError, "normalizeError");
 function logError(error, requestId, request) {
   const entry = {
     level: error.status >= 500 ? "error" : "warn",
@@ -7023,10 +6255,15 @@ function logError(error, requestId, request) {
     method: request.method,
     path: new URL(request.url).pathname,
     status: error.status,
-    code: error.code,
+    code: error.code
   };
   if (error.internalMessage) {
     entry.internal = error.internalMessage.slice(0, 500);
   }
   console.error(JSON.stringify(entry));
 }
+__name(logError, "logError");
+export {
+  worker_default as default
+};
+// Original R2 source map retained separately; candidate mapping removed.
