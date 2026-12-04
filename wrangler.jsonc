@@ -1,5 +1,6 @@
 // DPRO SHUTTLE-4 Cloudflare Builds
 {
+  "ratelimits": [{"name":"AUTH_RATE_LIMITER","namespace_id":"1926415601","simple":{"limit":10,"period":60}},{"name":"RATE_LIMITER","namespace_id":"1926415602","simple":{"limit":120,"period":60}}],
   "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
   "name": "dpro-welfare-shuttle-line-api",
   "main": "worker.js",

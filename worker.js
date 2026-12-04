@@ -3,7 +3,7 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
 
 // worker.js
 var SERVICE_NAME = "DPRO Welfare Shuttle API";
-var WORKER_VERSION = "SHUTTLE-R1B-SETTINGS-PRELOCK-20261204";
+var WORKER_VERSION = "SHUTTLE-R1C-AUTH-DEADLINE-PRELOCK-20261204";
 const CONTRACT_PRELOCK = true;
 var DATABASE_VERSION = "SHUTTLE-R2-DB-20260825";
 var DEMO_PREPARE_VERSION = "SHUTTLE-7-DEMO-20260728";
@@ -83,7 +83,8 @@ var worker_default = {
               contractPrelock: CONTRACT_PRELOCK,
               productionGuard: env.PRODUCTION_GUARD === "enabled",
               environment: ["demo", "production"].includes(env.APP_ENVIRONMENT) ? env.APP_ENVIRONMENT : "unconfigured",
-              rateLimitConfigured: typeof env.RATE_LIMITER?.limit === "function",
+              rateLimitConfigured: typeof env.RATE_LIMITER?.limit === "function" && typeof env.AUTH_RATE_LIMITER?.limit === "function",
+              changeDeadlineGuardPrepared: true,
               databaseStatus: "not_checked",
               businessApiEnabled: !CONTRACT_PRELOCK,
               facilitySettingsApiPrepared: true,
@@ -103,7 +104,8 @@ var worker_default = {
               contractPrelock: CONTRACT_PRELOCK,
               businessApiEnabled: !CONTRACT_PRELOCK,
               facilitySettingsApiPrepared: true,
-              apiStage: "SHUTTLE-R1B-SETTINGS-PRELOCK"
+              changeDeadlineGuardPrepared: true,
+              apiStage: "SHUTTLE-R1C-AUTH-DEADLINE-PRELOCK"
             },
             200,
             corsOrigin,
@@ -4973,6 +4975,12 @@ __name(getSupabaseServerKey, "getSupabaseServerKey");
 function mapSupabaseError(status, payload) {
   const databaseCode = payload && typeof payload === "object" ? String(payload.code || "") : "";
   const internalMessage = payload && typeof payload === "object" ? String(payload.message || "") : String(payload || "");
+  if (databaseCode === "22023" && internalMessage === "SHUTTLE_CHANGE_DEADLINE_PASSED") {
+    return new AppError(400,"CHANGE_DEADLINE_PASSED","変更受付の締切を過ぎています。お急ぎの場合は事業所へ直接ご連絡ください。");
+  }
+  if (databaseCode === "22023" && internalMessage === "SHUTTLE_CHANGE_SETTINGS_MISSING") {
+    return new AppError(503,"FACILITY_SETTINGS_MISSING","事業所の変更受付設定を確認できません。事業所へ直接ご連絡ください。");
+  }
   if (status === 409 || databaseCode === "23505" || databaseCode === "23P01") {
     return new AppError(
       409,
@@ -5352,24 +5360,21 @@ async function writeAuditLog(env, entry) {
 }
 __name(writeAuditLog, "writeAuditLog");
 async function enforceRateLimit(request, env, scope, session = null) {
-  if (!env.RATE_LIMITER || typeof env.RATE_LIMITER.limit !== "function") {
-    if (env.APP_ENVIRONMENT === "production") throw new AppError(503,"RATE_LIMITER_REQUIRED","認証保護設定が完了していません。");
-    return;
+  const authScopes = new Set(["admin-login","staff-login","member-login","member-demo-login","member-link-request"]);
+  const isAuth = authScopes.has(scope);
+  const binding = isAuth ? env.AUTH_RATE_LIMITER : env.RATE_LIMITER;
+  if (typeof binding?.limit !== "function" || typeof env.SESSION_SECRET !== "string" || env.SESSION_SECRET.length < 24) {
+    throw new AppError(503,"RATE_LIMITER_REQUIRED","認証保護設定が完了していません。");
   }
-  const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const actor = session?.subject || ip;
-  const key = await shortHmac(
-    env.SESSION_SECRET || "dpro-rate-limit-fallback",
-    `${scope}:${actor}`
-  );
-  const result = await env.RATE_LIMITER.limit({ key });
-  if (!result?.success) {
-    throw new AppError(
-      429,
-      "RATE_LIMITED",
-      "\u64CD\u4F5C\u56DE\u6570\u304C\u591A\u3044\u305F\u3081\u4E00\u6642\u7684\u306B\u5236\u9650\u3057\u3066\u3044\u307E\u3059\u3002\u5C11\u3057\u5F85\u3063\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002"
-    );
-  }
+  const ip = request.headers.get("cf-connecting-ip");
+  const actor = isAuth ? ip : (session?.subject || ip);
+  if (!actor) throw new AppError(503,"RATE_LIMIT_IDENTITY_MISSING","接続元を確認できません。再度お試しください。");
+  const key = await shortHmac(env.SESSION_SECRET, "SHUTTLE:R1C:" + (isAuth ? "auth-all" : scope) + ":" + actor);
+  let result;
+  try { result = await binding.limit({key}); }
+  catch { throw new AppError(503,"RATE_LIMITER_UNAVAILABLE","認証保護サービスを確認できません。時間をおいてお試しください。"); }
+  if (typeof result?.success !== "boolean") throw new AppError(503,"RATE_LIMITER_UNAVAILABLE","認証保護サービスを確認できません。");
+  if (!result.success) throw new AppError(429,"RATE_LIMITED","操作回数が多いため一時的に制限しています。少し時間をおいて再度お試しください。");
 }
 __name(enforceRateLimit, "enforceRateLimit");
 async function verifyPbkdf2Pin(pin, storedHash, sessionSecret) {
