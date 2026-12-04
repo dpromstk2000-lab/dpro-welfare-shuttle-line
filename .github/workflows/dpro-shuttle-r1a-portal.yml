@@ -1,0 +1,66 @@
+name: DPRO SHUTTLE R1A portal guide
+'on':
+  workflow_dispatch: {}
+  push:
+    branches:
+    - main
+    paths:
+    - .github/workflows/dpro-shuttle-r1a-portal.yml
+permissions:
+  contents: write
+concurrency:
+  group: shuttle-r1a-dpro-shuttle-r1a-portal.yml
+  cancel-in-progress: false
+jobs:
+  qa:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Verify independent public demo
+      run: |
+        curl -fsSL --retry 3 https://dpromstk2000-lab.github.io/dpro-welfare-shuttle-line/shuttle-owner-demo.html -o /tmp/shuttle-demo.html
+        grep -qF "公開模擬DEMO R1" /tmp/shuttle-demo.html
+        grep -qF "connect-src 'none'" /tmp/shuttle-demo.html
+    - name: Patch demo entry only
+      run: |
+        python3 - <<'PY'
+        from pathlib import Path
+        import re,subprocess,json
+        expected={'index.html':'cd8455487c3bd5a0d8114aae7865bdb0cde85c05','portal.js':'19963ce476f5c1b9aa711416266f47ed6adf368c','demo-guide.html':'c7d82d4f830431d4b141231d8aca652a7bd662c7'}
+        for p,h in expected.items():
+            assert subprocess.check_output(['git','hash-object',p],text=True).strip()==h, 'STOP: source changed '+p
+        roles={'owner.html':'owner','owner-ipad.html':'ipad','staff.html':'staff','member.html':'member'}
+        idx=Path('index.html').read_text(); js=Path('portal.js').read_text(); guide=Path('demo-guide.html').read_text()
+        for f,r in roles.items():
+            anchor=f'data-page="{f}" href="{f}"'; assert idx.count(anchor)==1
+            idx=idx.replace(anchor,f'data-page="{f}" href="shuttle-owner-demo.html?role={r}"')
+            anchor=f'href="{f}?demo=1"'; assert anchor in guide
+            guide=guide.replace(anchor,f'href="shuttle-owner-demo.html?role={r}"')
+        idx=idx.replace('これは実際の画面を試すための公開操作デモです','これは架空データを使った公開模擬DEMOです').replace('各カードを押すと、対象画面を新しいページで開きます。','各カードから役割別の模擬画面へ進めます。連携を確認する場合は、同じ画面内で役割を切り替えてください。').replace('操作デモ用ログイン情報','模擬DEMOの利用案内')
+        idx,n=re.subn(r'<div class="demo-flow">[\s\S]*?<div class="credential-grid">[\s\S]*?</article>\s*</div>\s*</section>', '<div class="demo-flow"><div class="flow-step"><span>1</span><div><strong>管理DEMO</strong><p>管理コード：1234</p></div></div><div class="flow-step"><span>2</span><div><strong>スタッフ・家族</strong><p>模擬役割切替で体験できます。実認証は行いません。</p></div></div><div class="flow-step"><span>3</span><div><strong>同じタブで連携確認</strong><p>再読み込みで初期化。実API・LINE送信は行いません。</p></div></div></div></section>',idx,count=1); assert n==1
+        anchor='    const url = new URL(page, window.location.href);\n    if (isDemo) url.searchParams.set("demo", "1");'; assert js.count(anchor)==1
+        js=js.replace(anchor,'    const demoRoles = '+json.dumps(roles)+';\n    if (isDemo && Object.hasOwn(demoRoles, page)) {\n      const url = new URL("shuttle-owner-demo.html", window.location.href);\n      url.searchParams.set("role", demoRoles[page]);\n      return url.toString();\n    }\n    const url = new URL(page, window.location.href);')
+        for a,b in [('家族番号 DEMO-G01 / PIN 0301','模擬役割切替（認証不要）'),('管理コード 1234 / staff demo.dispatcher・PIN 5678','管理コード 1234／スタッフは模擬役割切替'),('ログインID demo.dispatcher / PIN 5678','模擬役割切替（認証不要）'),('4実画面 / 5ステップ（04–05 SAME SCREEN）','4役割 / 5ステップ（同一模擬画面）'),('staff.html 内の続き','同じ模擬DEMO内の続き'),('高配慮の個人情報は入力しないでください。','高配慮の個人情報は入力しないでください。実API・LINE送信なし。別タブ間のデータは共有せず、再読み込みで初期化します。連携を確認する際は同じ画面で役割を切り替えてください。')]:
+            assert a in guide,a;guide=guide.replace(a,b)
+        assert not re.search(r'5678|0301|demo\.dispatcher|href="(?:owner|owner-ipad|staff|member)\.html(?:\?demo=1)?"',idx+guide)
+        for r in roles.values(): assert f'shuttle-owner-demo.html?role={r}' in idx and f'shuttle-owner-demo.html?role={r}' in guide
+        for p,s in zip(expected,[idx,js,guide]):Path(p).write_text('\n'.join(l.rstrip() for l in s.splitlines()).rstrip()+'\n')
+        print('PASS: 4 role links, 3 target files, existing production role paths preserved in portal.js')
+        PY
+        node --check portal.js
+    - name: Commit only verified target files
+      run: |
+        git diff --check
+        git add -- index.html portal.js demo-guide.html
+        git config user.name 'github-actions[bot]'
+        git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+        git diff --cached --quiet && exit 0
+        git commit -m 'SHUTTLE R1A: portal guide'
+        git fetch origin main
+        for f in index.html portal.js demo-guide.html; do
+          git diff --quiet HEAD^ origin/main -- "$f" || { echo "STOP: concurrent change $f"; exit 1; }
+        done
+        git rebase origin/main
+        git push origin HEAD:main
