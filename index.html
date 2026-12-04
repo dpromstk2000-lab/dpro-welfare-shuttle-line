@@ -35,7 +35,7 @@
 <section class="operation-demo-notice" aria-label="操作デモの案内">
   <div>
     <small>OPERATION DEMO</small>
-    <strong>これは実際の画面を試すための公開操作デモです</strong>
+    <strong>これは架空データを使った公開模擬DEMOです</strong>
     <span>機能・導入効果・料金を読む公式紹介ページとは別の、家族・管理者・スタッフ画面の体験入口です。</span>
   </div>
   <a href="https://dpro-shop.com/systems/shuttle">公式の機能説明を見る</a>
@@ -58,7 +58,7 @@
         <div class="section-heading">
           <p class="section-kicker">入口を選ぶ</p>
           <h2 id="role-title">役割別メニュー</h2>
-          <p>各カードを押すと、対象画面を新しいページで開きます。</p>
+          <p>各カードから役割別の模擬画面へ進めます。連携を確認する場合は、同じ画面内で役割を切り替えてください。</p>
         </div>
 
         <div class="role-grid">
@@ -73,7 +73,7 @@
                 <li>変更依頼の確認・承認</li>
                 <li>送迎便の生成・確認</li>
               </ul>
-              <a class="primary-link" data-page="owner.html" href="owner.html">管理画面を開く</a>
+              <a class="primary-link" data-page="owner.html" href="shuttle-owner-demo.html?role=owner">管理画面を開く</a>
             </div>
           </article>
 
@@ -88,7 +88,7 @@
                 <li>当日運行を素早く確認</li>
                 <li>横スクロールを抑制</li>
               </ul>
-              <a class="primary-link" data-page="owner-ipad.html" href="owner-ipad.html">iPad画面を開く</a>
+              <a class="primary-link" data-page="owner-ipad.html" href="shuttle-owner-demo.html?role=ipad">iPad画面を開く</a>
             </div>
           </article>
 
@@ -103,7 +103,7 @@
                 <li>乗降状態を順番に記録</li>
                 <li>二重送信を防止</li>
               </ul>
-              <a class="primary-link" data-page="staff.html" href="staff.html">スタッフ画面を開く</a>
+              <a class="primary-link" data-page="staff.html" href="shuttle-owner-demo.html?role=staff">スタッフ画面を開く</a>
             </div>
           </article>
 
@@ -118,7 +118,7 @@
                 <li>変更依頼を送信</li>
                 <li>施設の承認結果を確認</li>
               </ul>
-              <a class="primary-link" data-page="member.html" href="member.html">家族画面を開く</a>
+              <a class="primary-link" data-page="member.html" href="shuttle-owner-demo.html?role=member">家族画面を開く</a>
             </div>
           </article>
         </div>
@@ -127,51 +127,11 @@
       <section id="demo-section" class="section demo-section" aria-labelledby="demo-title" hidden>
         <div class="section-heading">
           <p class="section-kicker">DEMO LOGIN</p>
-          <h2 id="demo-title">操作デモ用ログイン情報</h2>
+          <h2 id="demo-title">模擬DEMOの利用案内</h2>
           <p>本番環境ではこの欄は自動的に非表示になります。</p>
         </div>
 
-        <div class="demo-flow">
-          <div class="flow-step">
-            <span>1</span>
-            <div><strong>管理画面へログイン</strong><p>管理コードで管理・配車画面を開きます。</p></div>
-          </div>
-          <div class="flow-step">
-            <span>2</span>
-            <div><strong>ログイン情報を確認</strong><p>管理者・スタッフ・ご家族それぞれのデモ用番号と暗証番号を確認します。</p></div>
-          </div>
-          <div class="flow-step">
-            <span>3</span>
-            <div><strong>各画面を体験</strong><p>スタッフ画面と家族画面で送迎の流れを確認します。</p></div>
-          </div>
-        </div>
-
-        <div class="credential-grid">
-          <article class="credential-card">
-            <h3>共通</h3>
-            <dl>
-              <div><dt>事業所コード</dt><dd><code id="facility-code">dpro_welfare_shuttle_demo</code><button type="button" data-copy-target="facility-code">コピー</button></dd></div>
-              <div><dt>管理コード</dt><dd><code id="admin-code">1234</code><button type="button" data-copy-target="admin-code">コピー</button></dd></div>
-            </dl>
-          </article>
-
-          <article class="credential-card">
-            <h3>スタッフ</h3>
-            <dl>
-              <div><dt>ログインID</dt><dd><code id="staff-login">demo.dispatcher</code><button type="button" data-copy-target="staff-login">コピー</button></dd></div>
-              <div><dt>暗証番号</dt><dd><code id="staff-pin">5678</code><button type="button" data-copy-target="staff-pin">コピー</button></dd></div>
-            </dl>
-          </article>
-
-          <article class="credential-card">
-            <h3>ご家族</h3>
-            <dl>
-              <div><dt>家族番号</dt><dd><code id="guardian-code">DEMO-G01</code><button type="button" data-copy-target="guardian-code">コピー</button></dd></div>
-              <div><dt>デモ暗証番号</dt><dd><code id="guardian-pin">0301</code><button type="button" data-copy-target="guardian-pin">コピー</button></dd></div>
-            </dl>
-          </article>
-        </div>
-      </section>
+        <div class="demo-flow"><div class="flow-step"><span>1</span><div><strong>管理DEMO</strong><p>管理コード：1234</p></div></div><div class="flow-step"><span>2</span><div><strong>スタッフ・家族</strong><p>模擬役割切替で体験できます。実認証は行いません。</p></div></div><div class="flow-step"><span>3</span><div><strong>同じタブで連携確認</strong><p>再読み込みで初期化。実API・LINE送信は行いません。</p></div></div></div></section>
 
       <section class="section safety-section" aria-labelledby="safety-title">
         <div class="safety-card">

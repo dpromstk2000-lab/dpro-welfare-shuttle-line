@@ -28,8 +28,13 @@
   }
 
   function pageUrl(page) {
+    const demoRoles = {"owner.html": "owner", "owner-ipad.html": "ipad", "staff.html": "staff", "member.html": "member"};
+    if (isDemo && Object.hasOwn(demoRoles, page)) {
+      const url = new URL("shuttle-owner-demo.html", window.location.href);
+      url.searchParams.set("role", demoRoles[page]);
+      return url.toString();
+    }
     const url = new URL(page, window.location.href);
-    if (isDemo) url.searchParams.set("demo", "1");
     return url.toString();
   }
 
