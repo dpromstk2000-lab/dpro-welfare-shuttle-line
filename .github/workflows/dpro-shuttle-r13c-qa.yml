@@ -1,0 +1,178 @@
+name: DPRO SHUTTLE R13C isolated browser QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [r13c-shuttle-qa, main]
+    paths:
+      - 'r13c-*.html'
+      - 'r13c-*.js'
+      - 'r13c-*.css'
+      - 'config.js'
+      - 'shuttle.js'
+      - 'staff.js'
+      - 'member.js'
+      - 'shuttle-owner-demo.html'
+      - 'guide-center.html'
+      - '.github/workflows/dpro-shuttle-r13c-qa.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'r13c-*'
+      - 'shuttle-owner-demo.html'
+permissions:
+  contents: read
+concurrency:
+  group: shuttle-r13c-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  isolated-qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Source and protection checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/shuttle-evidence"
+          git rev-parse HEAD | tee "$RUNNER_TEMP/shuttle-evidence/source-sha.txt"
+          git diff --exit-code 3382e1356372789eefb25c2beb97dc288e0f2964 -- worker.js wrangler.jsonc migrations preview-bootstrap.js index.html portal.js portal.css system-check.html CONTENT_PACKAGE.json owner.html owner-ipad.html staff.html member.html demo-guide.html
+          for f in config.js shuttle.js staff.js member.js r13c-*.js; do node --check "$f"; done
+          python - <<'PY'
+          from pathlib import Path
+          import re, subprocess
+          p=Path('shuttle-owner-demo.html').read_text()
+          for token in ["connect-src 'none'", "form-action 'none'", "default-src 'none'"]:
+              assert token in p, token
+          for s in re.findall(r'<script>(.*?)</script>',p,re.S):
+              subprocess.run(['node','--check'],input=s,text=True,check=True)
+          for n in ['r13c-support.js','r13c-support.css']:
+              assert Path(n).read_text().strip() in p, n+' inline synchronization'
+          PY
+      - name: Install browser and Japanese fonts
+        run: |
+          python3 -m pip install playwright==1.51.0 pymupdf
+          python3 -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk poppler-utils
+      - name: Run isolated QA (no external business requests)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/shuttle_qa.py" <<'PY'
+          import os,sys,json,threading,http.server,functools,tempfile,subprocess,traceback
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          root=Path(sys.argv[1]).resolve(); out=Path(sys.argv[2]);out.mkdir(parents=True,exist_ok=True)
+          class Quiet(http.server.SimpleHTTPRequestHandler):
+           def log_message(self,*a): pass
+          srv=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Quiet,directory=str(root)));threading.Thread(target=srv.serve_forever,daemon=True).start();base=f'http://127.0.0.1:{srv.server_port}/'
+          log=[]; errors=[]; blocked=[];writes=[]
+          def test(label,fn):
+           try: fn();log.append({'test':label,'status':'PASS'});print('PASS',label,flush=True)
+           except Exception as e:log.append({'test':label,'status':'FAIL','reason':str(e)});print('FAIL',label,str(e)[:300],flush=True)
+          def must(cond,msg):
+           if not cond:raise AssertionError(msg)
+          def setup(context):
+           def route(r):
+            if r.request.method not in ('GET','HEAD'):writes.append(r.request.method+' '+r.request.url);r.abort()
+            elif not r.request.url.startswith(base):blocked.append(r.request.url);r.abort()
+            else:r.continue_()
+           context.route('**/*',route)
+           context.on('page',lambda p:p.on('pageerror',lambda e:errors.append(str(e))))
+          def open_demo(page,role):
+           page.goto(base+'shuttle-owner-demo.html?role='+role,wait_until='domcontentloaded');
+           if role in ('owner','ipad'):
+            page.locator('#login input').fill('1234');page.locator('#login button').click()
+           page.locator('[data-r13c-open]').wait_for()
+          def geom(page):
+           return page.evaluate('''()=>{const a=document.querySelector('#r13c-tour').getBoundingClientRect(),b=document.querySelector('.r13c-highlight').getBoundingClientRect();return {inside:a.left>=-1&&a.top>=-1&&a.right<=innerWidth+1&&a.bottom<=innerHeight+1,overlap:Math.min(a.right,b.right)>Math.max(a.left,b.left)&&Math.min(a.bottom,b.bottom)>Math.max(a.top,b.top),target:b.bottom>0&&b.top<innerHeight,buttons:[...document.querySelectorAll('#r13c-tour button')].every(x=>{let r=x.getBoundingClientRect();return r.top>=a.top&&r.bottom<=a.bottom+1})}}''')
+          with sync_playwright() as pw:
+           browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH') or None,args=['--no-sandbox'])
+           for w,h in [(1440,900),(768,1024),(390,844),(320,640)]:
+            ctx=browser.new_context(viewport={'width':w,'height':h},has_touch=w<=390,is_mobile=w<=390,device_scale_factor=1);setup(ctx);page=ctx.new_page();page.set_default_timeout(2500)
+            for role in ['owner','ipad','staff','member']:
+             def demo():
+              open_demo(page,role);b=page.locator('[data-r13c-open]');must(b.count()==1,'duplicate entry');
+              if role in ('owner','ipad'):
+               must(page.locator('aside button').last.get_attribute('data-r13c-open')==role,'not last');
+               for nav in page.locator('aside [data-action="nav"]').all():
+                # DOM regenerated after each nav, use stable data-to value
+                pass
+               for dest in ['today','calendar','riders','families','schedules','resources','changes','history','settings','system']:
+                page.locator(f'aside [data-to="{dest}"]').click();must(page.locator('[data-r13c-open]').count()==1,'duplicate '+dest);must(page.locator('main [data-r13c-open]').count()==0,'main duplicate '+dest)
+               page.locator('aside [data-to="riders"]').click()
+              b.click();dialog=page.locator('#r13c-support');must(dialog.is_visible(),'dialog missing');must(dialog.locator('.r13c-card').count()==3,'card count');cols=dialog.locator('.r13c-cards').evaluate('(e)=>getComputedStyle(e).gridTemplateColumns.split(" ").length');must(cols==(1 if w<=650 else 3),'columns')
+              if role=='owner' and w in (320,1440):page.screenshot(path=str(out/f'demo-popup-{w}.png'))
+              page.keyboard.press('Escape');dialog.wait_for(state='hidden');page.wait_for_function("document.activeElement?.hasAttribute('data-r13c-open')");
+              b.click();
+              for color,part in [('blue','guide'),('yellow','manual')]:
+               with page.expect_popup() as pop:dialog.locator('.r13c-'+color).click()
+               p=pop.value;p.wait_for_load_state('domcontentloaded');p.locator('#roles button[aria-pressed="true"]').wait_for();must('r13c-'+part+'.html?role='+role in p.url,'wrong popup URL');must(p.locator('#roles button[aria-pressed="true"]').get_attribute('data-role')==role,'initial role');
+               with p.expect_event('close',timeout=4000):p.locator('#close-tab').click()
+              page.bring_to_front();must(dialog.is_visible(),'origin changed');
+              start_heading=page.locator('main h1').inner_text();dialog.locator('[data-r13c-start]').click();page.locator('#r13c-tour').wait_for();steps=10 if role in ('owner','ipad') else 3
+              for i in range(steps):
+               page.wait_for_timeout(30);g=geom(page);must(g['inside'] and not g['overlap'] and g['target'] and g['buttons'],f'step {i+1} geometry {g}');
+               if i==0 and w in (320,1440) and role=='owner':page.screenshot(path=str(out/f'demo-tour-{w}.png'))
+               if i==0:
+                # pointer and keyboard drag; CDP touch on mobile, real mouse on desktop
+                handle=page.locator('#r13c-tour .r13c-drag');r=handle.bounding_box();before=page.locator('#r13c-tour').bounding_box();x=r['x']+min(40,r['width']/2);y=r['y']+r['height']/2;dx=45 if before['x']<w/2 else -45;dy=55 if before['y']<h/2 else -55
+                if w<=390:
+                 c=ctx.new_cdp_session(page);c.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':x,'y':y}]});c.send('Input.dispatchTouchEvent',{'type':'touchMove','touchPoints':[{'x':x+dx,'y':y+dy}]});c.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]});c.detach()
+                else:
+                 page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+dx,y+dy,steps=4);page.mouse.up()
+                must(not geom(page)['overlap'],'drag overlap');
+                # Verify move and pointer cancellation through an available non-overlap direction.
+                page.locator('#r13c-tour .r13c-drag').focus();page.keyboard.press('ArrowRight');must(not geom(page)['overlap'],'keyboard overlap');
+               page.locator('#r13c-tour [data-tour="next"]').click()
+              must(page.locator('#r13c-tour').count()==0,'tour not closed');must(page.locator('main h1').inner_text()==start_heading,'section not restored');b.click();dialog.locator('[data-r13c-start]').click();page.locator('#r13c-tour [data-tour="next"]').click();page.locator('#r13c-tour [data-tour="prev"]').click();page.locator('#r13c-tour [data-tour="close"]').click();must(page.locator('main h1').inner_text()==start_heading,'close return')
+             test(f'DEMO {role} {w}px: sole entry, modal, separate tabs, tour all steps, geometry, drag, return',demo)
+            for role in ['owner','ipad','staff','member']:
+             def guide():
+              page.goto(base+'r13c-guide.html?role='+role,wait_until='domcontentloaded');must(page.locator('#roles button[aria-pressed="true"]').get_attribute('data-role')==role,'initial role');expected=12 if role in ('owner','ipad') else 5
+              must(page.locator('#topic-select option').count()==expected,'guide count');must(page.locator('#print').count()==0,'guide print entry');
+              for n in range(expected):
+               if w<=650:page.locator('#topic-select').select_option(str(n))
+               else:page.locator(f'[data-topic="{n}"]').click()
+               must(page.locator('.topic h2').inner_text().startswith(str(n+1)+'.'),'guide selection')
+              must(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'),'guide horizontal overflow')
+             test(f'ガイド {role} {w}px: 全項目・役割・画面幅',guide)
+            ctx.close()
+           # full role screens: old mock preview only, no external traffic. verify support opens safe separate DEMO.
+           ctx=browser.new_context(viewport={'width':1440,'height':900});setup(ctx);page=ctx.new_page();page.set_default_timeout(5000)
+           for role,file in [('owner','owner.html'),('ipad','owner-ipad.html'),('staff','staff.html'),('member','member.html')]:
+            def full():
+             page.goto(base+file+'?preview=1&mock=1',wait_until='domcontentloaded');b=page.locator('[data-r13c-open]');b.wait_for();must(b.count()==1,'duplicate');b.click();d=page.locator('#r13c-support');must(d.is_visible(),'missing modal');must(d.locator('.r13c-green').get_attribute('target')=='_blank','not separate');
+             with page.expect_popup() as po:d.locator('.r13c-green').click()
+             new=po.value;new.wait_for_load_state('domcontentloaded');must('shuttle-owner-demo.html?role='+role in new.url,'bad demo url');new.close();page.bring_to_front();d.locator('.r13c-close').click()
+            test(f'本体 {role} 旧mock隔離: 入口とDEMO別タブ',full)
+           ctx.close()
+           ctx=browser.new_context(viewport={'width':1440,'height':900});setup(ctx);page=ctx.new_page();page.set_default_timeout(3000);page.add_init_script('window.__prints=0;window.print=()=>window.__prints++;');
+           for role in ['owner','ipad','staff','member']:
+            for kind in ['quick','detail']:
+             def pdf():
+              page.goto(base+'r13c-manual.html?role='+role,wait_until='domcontentloaded');page.locator('[data-kind="'+kind+'"]').click();page.locator('#print').click();must(page.evaluate('window.__prints')==1,'print call');expected=page.locator('.topic h2').all_text_contents();f=out/f'manual-{role}-{kind}.pdf';page.pdf(path=str(f),prefer_css_page_size=True,print_background=True);info=subprocess.check_output(['pdfinfo',str(f)],text=True);pages=int(next(l.split(':')[1] for l in info.splitlines() if l.startswith('Pages:')));must(kind!='quick' or pages==1,f'quick pages {pages}');
+              import fitz
+              doc=fitz.open(f);must(all(abs(x.rect.width-595.28)<2 and abs(x.rect.height-841.89)<2 for x in doc),'not A4');alltext=''.join(x.get_text() for x in doc).replace(' ','').replace('\n','');must(all(t.replace(' ','').replace('\n','') in alltext for t in expected),'missing headings');must(all(len(x.get_text().strip())>40 for x in doc),'empty page');
+    
+              for n,pdfpage in enumerate(doc):
+               for block in pdfpage.get_text('blocks'):
+                must(block[0]>=15 and block[1]>=15 and block[2]<=pdfpage.rect.width-15 and block[3]<=pdfpage.rect.height-15,'text outside margins')
+               pdfpage.get_pixmap(matrix=fitz.Matrix(1,1),alpha=False).save(str(out/f'manual-{role}-{kind}-{n+1}.png'))
+              print('PDF',role,kind,pages,flush=True)
+             test(f'印刷 {role} {kind}: window.print, PDF A4, headings',pdf)
+           ctx.close();browser.close()
+          log.append({'test':'ネットワーク業務書込み試行0','status':'PASS' if not writes else 'FAIL','writes':writes});log.append({'test':'JS pageerror 0','status':'PASS' if not errors else 'FAIL','errors':errors});summary={'results':log,'blocked_external':blocked,'writes':writes,'errors':errors,'pass':sum(x['status']=='PASS' for x in log),'fail':sum(x['status']=='FAIL' for x in log)};(out/'qa.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2));print('SUMMARY',summary['pass'],summary['fail'],'blocked',len(blocked),'errors',errors,flush=True);srv.shutdown();sys.exit(bool(summary['fail']))
+
+          PY
+          python3 "$RUNNER_TEMP/shuttle_qa.py" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/shuttle-evidence" | tee "$RUNNER_TEMP/shuttle-evidence/run.log"
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shuttle-r13c-${{ github.sha }}
+          path: ${{ runner.temp }}/shuttle-evidence
+          if-no-files-found: warn
