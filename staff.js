@@ -573,6 +573,7 @@ function createStaffApplication() {
           </div>
           <div class="footer-actions">
             <a class="button button-secondary" href="owner.html">管理・配車画面</a>
+            <button type="button" data-r13c-open="staff">操作サポート</button>
           </div>
         </main>
       </div>`;

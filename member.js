@@ -329,7 +329,7 @@ function shell(content, session = null) {
         </div>
       </header>
       <main class="member-main">${content}</main>
-      <footer class="member-footer">DPRO 福祉施設送迎 LINE　${escapeHtml(runtimeConfig.version || "SHUTTLE-7")}</footer>
+      <footer class="member-footer">${session ? '<button type="button" data-r13c-open="member">操作サポート</button>' : ""}DPRO 福祉施設送迎 LINE　${escapeHtml(runtimeConfig.version || "SHUTTLE-7")}</footer>
     </div>`;
 }
 

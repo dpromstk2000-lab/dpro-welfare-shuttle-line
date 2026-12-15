@@ -981,6 +981,7 @@
               </span>
               <span aria-hidden="true">⌄</span>
             </button>
+            <button type="button" data-r13c-open="${document.body.dataset.layout === 'ipad' ? 'ipad' : 'owner'}">操作サポート</button>
           </div>
         </aside>
         <button type="button" class="drawer-overlay" data-action="close-menu" aria-label="メニューを閉じる"></button>
