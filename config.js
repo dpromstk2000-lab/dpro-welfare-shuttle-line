@@ -10,29 +10,10 @@ window.DPRO_SHUTTLE_CONFIG = Object.freeze({
   requestTimeoutMs: 12000
 });
 
+// R13C: sole contextual support entry. Legacy tutorial assets retained for reference.
 (() => {
-  "use strict";
-
-  const currentPage = (window.location.pathname.split("/").pop() || "index.html").toLowerCase();
-  const tutorialHosts = new Set([
-    "index.html",
-    "owner.html",
-    "owner-ipad.html",
-    "staff.html",
-    "member.html"
-  ]);
-  if (!tutorialHosts.has(currentPage)) return;
-  if (document.querySelector('script[data-dpro-tutorial-loader]')) return;
-
-  const stylesheet = document.createElement("link");
-  stylesheet.rel = "stylesheet";
-  stylesheet.href = "tutorial.css";
-  stylesheet.dataset.dproTutorialLoader = "style";
-  document.head.appendChild(stylesheet);
-
-  const script = document.createElement("script");
-  script.src = "tutorial.js";
-  script.defer = true;
-  script.dataset.dproTutorialLoader = "script";
-  document.head.appendChild(script);
+  const page = (location.pathname.split('/').pop() || 'index.html').toLowerCase();
+  if (!['owner.html','owner-ipad.html','staff.html','member.html'].includes(page)) return;
+  const css = document.createElement('link'); css.rel='stylesheet'; css.href='r13c-support.css'; document.head.append(css);
+  const script = document.createElement('script'); script.src='r13c-support.js'; document.head.append(script);
 })();
