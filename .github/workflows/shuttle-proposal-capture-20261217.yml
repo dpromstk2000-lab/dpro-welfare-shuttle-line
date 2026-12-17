@@ -15,9 +15,11 @@ jobs:
     timeout-minutes: 20
     env:
       SOURCE_SHA: 23e0a150a864f06f3b7f16df6daa694d78faa4a2
-      EVIDENCE: ${{ runner.temp }}/shuttle-proposal-evidence
       TZ: Asia/Tokyo
     steps:
+      - name: Initialize runner evidence path
+        shell: bash
+        run: echo "EVIDENCE=$RUNNER_TEMP/shuttle-proposal-evidence" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
