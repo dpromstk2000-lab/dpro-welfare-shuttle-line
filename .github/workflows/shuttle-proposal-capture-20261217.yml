@@ -1,0 +1,178 @@
+name: SHUTTLE proposal isolated capture 20261217
+on:
+  push:
+    branches: [proposal-shuttle-capture-20261217]
+    paths: ['.github/workflows/shuttle-proposal-capture-20261217.yml']
+permissions:
+  contents: read
+concurrency:
+  group: shuttle-proposal-capture-20261217
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.ref == 'refs/heads/proposal-shuttle-capture-20261217'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SOURCE_SHA: 23e0a150a864f06f3b7f16df6daa694d78faa4a2
+      EVIDENCE: ${{ runner.temp }}/shuttle-proposal-evidence
+      TZ: Asia/Tokyo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fixed source and no other modifications
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$EVIDENCE"
+          test "$GITHUB_REF" = refs/heads/proposal-shuttle-capture-20261217
+          git merge-base --is-ancestor "$SOURCE_SHA" HEAD
+          test "$(git diff --name-only "$SOURCE_SHA" HEAD)" = '.github/workflows/shuttle-proposal-capture-20261217.yml'
+          git diff --name-status "$SOURCE_SHA" HEAD | tee "$EVIDENCE/branch-diff.txt"
+          git checkout --detach "$SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git rev-parse HEAD > "$EVIDENCE/source-sha.txt"
+          for f in config.js shuttle.js staff.js member.js r13c-*.js; do node --check "$f"; done
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, subprocess
+          p=Path('shuttle-owner-demo.html').read_text()
+          for token in ["connect-src 'none'", "form-action 'none'", "default-src 'none'"]:
+              assert token in p, token
+          for s in re.findall(r'<script>(.*?)</script>',p,re.S):
+              subprocess.run(['node','--check'],input=s,text=True,check=True)
+          for n in ['r13c-support.js','r13c-support.css']:
+              assert Path(n).read_text().strip() in p, n+' inline synchronization'
+          PY
+      - name: Install isolated browser dependencies
+        run: |
+          python3 -m pip install playwright==1.51.0 pymupdf pyyaml
+          python3 -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk poppler-utils
+      - name: Capture fixed SHA simulated DEMO and business screens
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/shuttle_capture.py" <<'PY'
+          import os, json, hashlib, functools, http.server, threading, traceback
+          from pathlib import Path
+          from urllib.parse import urlparse
+          from playwright.sync_api import sync_playwright
+          root=Path.cwd(); out=Path(os.environ['EVIDENCE']); shots=out/'screens'; shots.mkdir(exist_ok=True)
+          class Quiet(http.server.SimpleHTTPRequestHandler):
+              def log_message(self,*a): pass
+          srv=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Quiet,directory=str(root)))
+          threading.Thread(target=srv.serve_forever,daemon=True).start(); base=f'http://127.0.0.1:{srv.server_port}/'
+          records=[]; network=[]; errors=[]; checks=[]
+          def check(label, condition):
+              checks.append({'test':label,'status':'PASS' if condition else 'FAIL'})
+              if not condition: raise AssertionError(label)
+          def capture(label, page, action=lambda:None):
+              try:
+                  action(); page.locator('body').wait_for(); page.evaluate('document.fonts.ready'); page.wait_for_timeout(120)
+                  f=shots/(label+'.png'); page.screenshot(path=str(f),full_page=True,animations='disabled')
+                  from struct import unpack
+                  width,height=unpack('>II',f.read_bytes()[16:24]); records.append({'name':label,'status':'PASS','file':str(f.relative_to(out)),'sha256':hashlib.sha256(f.read_bytes()).hexdigest(),'width':width,'height':height,'viewport':page.viewport_size,'heading':page.locator('h1').first.inner_text() if page.locator('h1').count() else '', 'source_sha':os.environ['SOURCE_SHA'],'url':page.url.replace(base,'LOCAL/')}); print('PASS',label,flush=True)
+              except Exception as e:
+                  records.append({'name':label,'status':'FAIL','reason':str(e)}); print('FAIL',label,str(e),flush=True)
+          def setup(ctx):
+              def route(r):
+                  req=r.request; allowed=req.url.startswith(base) and req.method in ('GET','HEAD'); network.append({'method':req.method,'url':req.url.replace(base,'LOCAL/'),'decision':'allow_local_read' if allowed else 'blocked'}); r.continue_() if allowed else r.abort()
+              ctx.route('**/*',route)
+              ctx.route_web_socket('**/*',lambda ws: ws.close())
+              ctx.on('page',lambda p:p.on('pageerror',lambda e:errors.append(str(e))))
+          def open_demo(p, role):
+              p.goto(base+'shuttle-owner-demo.html?role='+role,wait_until='domcontentloaded')
+              if role in ('owner','ipad'):
+                  p.locator('#login input').fill('1234');p.locator('#login button').click()
+              p.locator('[data-r13c-open]').wait_for(); check(role+' support sole entry',p.locator('[data-r13c-open]').count()==1)
+          def nav(p,section):
+              if p.locator('#modal').evaluate('(e)=>e.open'): p.locator('#modal').evaluate('(e)=>e.close()')
+              p.locator(f'aside [data-to="{section}"]').click(); p.locator('main h1').wait_for()
+          def dialog(p, action):
+              p.locator(f'main [data-action="{action}"]').first.click(); p.locator('#modal[open]').wait_for()
+          sections=['today','calendar','riders','families','schedules','resources','changes','history','settings','system']
+          try:
+              with sync_playwright() as pw:
+                  browser=pw.chromium.launch(args=['--no-sandbox','--disable-background-networking'])
+                  for role,viewport in [('owner',{'width':1440,'height':1000}),('ipad',{'width':1024,'height':768}),('staff',{'width':390,'height':844}),('member',{'width':390,'height':844})]:
+                      ctx=browser.new_context(viewport=viewport,device_scale_factor=1,locale='ja-JP',timezone_id='Asia/Tokyo',service_workers='block',is_mobile=role in ('staff','member'),has_touch=role!='owner');setup(ctx);p=ctx.new_page();p.set_default_timeout(5000)
+                      if role in ('owner','ipad'):
+                          capture(role+'-login',p,lambda:p.goto(base+'shuttle-owner-demo.html?role='+role,wait_until='domcontentloaded'))
+                      open_demo(p,role)
+                      if role in ('owner','ipad'):
+                          for s in sections:
+                              capture(role+'-'+s,p,lambda s=s:nav(p,s))
+                          if role=='owner':
+                              nav(p,'calendar')
+                              for mode in ['day','week','month']:
+                                  capture('owner-calendar-'+mode,p,lambda mode=mode:p.locator(f'[data-action="mode"][data-mode="{mode}"]').click())
+                              for sec,act in [('today','run'),('riders','add-rider'),('riders','edit-rider'),('families','add-family'),('schedules','add-schedule'),('schedules','edit-schedule'),('resources','add-vehicle'),('resources','add-staff'),('settings','edit-settings')]:
+                                  nav(p,sec);capture('owner-dialog-'+act,p,lambda act=act:dialog(p,act))
+                              nav(p,'today')
+                      else:
+                          capture(role+'-overview',p)
+                          if role=='staff': capture('staff-run-detail',p,lambda:dialog(p,'run'))
+                          if role=='member':
+                              if not p.locator('[data-action="request-change"]').count(): p.locator('[data-action="date"][data-step="1"]').click()
+                              capture('member-change-request',p,lambda:dialog(p,'request-change'))
+                          if p.locator('#modal').evaluate('(e)=>e.open'): p.locator('#modal').evaluate('(e)=>e.close()')
+                      capture(role+'-support',p,lambda:p.locator('[data-r13c-open]').click())
+                      check(role+' support 3 cards',p.locator('#r13c-support .r13c-card').count()==3)
+                      p.locator('#r13c-support .r13c-close').click()
+                      capture(role+'-tutorial',p,lambda:(p.locator('[data-r13c-open]').click(),p.locator('[data-r13c-start]').click(),p.locator('#r13c-tour').wait_for()))
+                      for part in ('guide','manual'):
+                          capture(role+'-'+part,p,lambda part=part:p.goto(base+f'r13c-{part}.html?role={role}',wait_until='domcontentloaded'))
+                      ctx.close()
+                  # Same-tab simulated staff/member/owner interaction; never connects to real API.
+                  ctx=browser.new_context(viewport={'width':1440,'height':1000},locale='ja-JP',timezone_id='Asia/Tokyo',service_workers='block');setup(ctx);p=ctx.new_page();open_demo(p,'owner')
+                  p.locator('header [data-role="member"]').click();p.locator('[data-action="date"][data-step="1"]').click();dialog(p,'request-change');p.locator('#modal [name="note"]').fill('撮影専用・架空変更依頼');p.locator('#modal form button.primary').click();p.locator('#modal[open]').wait_for(state='hidden');capture('flow-member-submitted',p)
+                  p.locator('header [data-role="owner"]').click();nav(p,'changes');check('same-tab change request reflected',p.get_by_text('撮影専用・架空変更依頼',exact=True).count()==1);capture('flow-owner-received',p)
+                  row=p.locator('tr').filter(has_text='撮影専用・架空変更依頼');row.locator('[data-action="review"][data-value="承認"]').click();check('simulated approval visible',row.get_by_text('承認',exact=True).count()>=1);capture('flow-owner-approved',p)
+                  nav(p,'history');capture('flow-owner-history',p)
+                  p.locator('header [data-role="staff"]').click();p.locator('[data-action="date"][data-step="0"]').click();dialog(p,'run')
+                  for state in ['乗車済み','到着','引渡し済み','完了']:
+                      b=p.locator(f'#modal [data-action="stop"][data-rider="1"][data-value="{state}"]:enabled')
+                      if b.count():
+                          b.click();check('staff state '+state,p.locator('#modal tr').filter(has=p.locator('[data-rider="1"]')).locator('td:nth-child(2)').inner_text()==state);capture('flow-staff-'+str(['乗車済み','到着','引渡し済み','完了'].index(state)+1),p)
+                  p.locator('header [data-role="owner"]').click();nav(p,'history');capture('flow-staff-history',p);p.reload();p.locator('#login input').fill('1234');p.locator('#login button').click();nav(p,'changes');check('reload resets fictional change',p.get_by_text('撮影専用・架空変更依頼',exact=True).count()==0);ctx.close();browser.close()
+          except Exception as e:
+              checks.append({'test':'capture session','status':'FAIL','reason':str(e),'trace':traceback.format_exc()});print(traceback.format_exc())
+          finally:
+              srv.shutdown(); writes=[x for x in network if x['method'] not in ('GET','HEAD')]; escaped=[x for x in network if x['decision']=='allow_local_read' and not x['url'].startswith('LOCAL/')];
+              checks += [{'test':'non-GET attempts zero','status':'PASS' if not writes else 'FAIL'},{'test':'external allowed zero','status':'PASS' if not escaped else 'FAIL'},{'test':'pageerror zero','status':'PASS' if not errors else 'FAIL'}]
+              (out/'capture-manifest.json').write_text(json.dumps(records,ensure_ascii=False,indent=2));(out/'network.json').write_text(json.dumps(network,ensure_ascii=False,indent=2));(out/'capture-qa.json').write_text(json.dumps({'source_sha':os.environ['SOURCE_SHA'],'checks':checks,'errors':errors,'capture_pass':sum(x['status']=='PASS' for x in records),'capture_fail':sum(x['status']=='FAIL' for x in records),'scope':'local mock only; no production checks'},ensure_ascii=False,indent=2));
+              if not records or any(x['status']=='FAIL' for x in records+checks): raise SystemExit(1)
+          PY
+          python3 "$RUNNER_TEMP/shuttle_capture.py" | tee "$EVIDENCE/capture.log"
+      - name: Re-run existing R13C isolated QA script without triggering its workflow
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test -f "$EVIDENCE/source-sha.txt"
+          mkdir -p "$EVIDENCE/r13c-regression"
+          python3 - <<'PY'
+          import yaml, os
+          from pathlib import Path
+          workflow=yaml.safe_load(Path('.github/workflows/dpro-shuttle-r13c-qa.yml').read_text())
+          run=next(s['run'] for s in workflow['jobs']['isolated-qa']['steps'] if s.get('name')=='Run isolated QA (no external business requests)')
+          script=run.split("<<'PY'\n",1)[1].split('\nPY\n',1)[0]
+          # Block service workers as an extra isolation measure; preserve all 46 tests.
+          script=script.replace('browser.new_context(',"browser.new_context(service_workers='block',")
+          compile(script,'shuttle_qa.py','exec')
+          Path(os.environ['RUNNER_TEMP'],'shuttle_qa.py').write_text(script)
+          PY
+          python3 "$RUNNER_TEMP/shuttle_qa.py" "$GITHUB_WORKSPACE" "$EVIDENCE/r13c-regression" | tee "$EVIDENCE/r13c-regression/run.log"
+      - name: Upload capture and QA evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shuttle-proposal-capture-${{ github.sha }}
+          path: ${{ runner.temp }}/shuttle-proposal-evidence
+          if-no-files-found: error
+          retention-days: 7
