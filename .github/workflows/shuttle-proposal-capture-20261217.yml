@@ -161,9 +161,11 @@ jobs:
                   p.locator('header [data-role="staff"]').click();p.locator('[data-action="date"][data-step="0"]').click();dialog(p,'run')
                   for state in ['乗車済み','到着','引渡し済み','完了']:
                       b=p.locator(f'#modal [data-action="stop"][data-rider="1"][data-value="{state}"]:enabled')
-                      if b.count():
-                          b.click();check('staff state '+state,p.locator('#modal tr').filter(has=p.locator('[data-rider="1"]')).locator('td:nth-child(2)').inner_text()==state);capture('flow-staff-'+str(['乗車済み','到着','引渡し済み','完了'].index(state)+1),p)
-                  p.locator('header [data-role="owner"]').click();nav(p,'history');capture('flow-staff-history',p);p.reload();p.locator('#login input').fill('1234');p.locator('#login button').click();nav(p,'changes');check('reload resets fictional change',p.get_by_text('撮影専用・架空変更依頼',exact=True).count()==0);ctx.close();browser.close()
+                      check('staff transition enabled '+state,b.count()==1)
+                      b.click();check('staff state '+state,p.locator('#modal tr').filter(has=p.locator('[data-rider="1"]')).locator('td:nth-child(2)').inner_text()==state);capture('flow-staff-'+str(['乗車済み','到着','引渡し済み','完了'].index(state)+1),p)
+                  # The detail dialog is reopened after every stop action. Close using the real UI before changing roles.
+                  p.locator('#modal [data-action="close"]').click();p.locator('#modal[open]').wait_for(state='hidden');check('staff detail closed before role switch',not p.locator('#modal').evaluate('(e)=>e.open'))
+                  p.locator('header [data-role="owner"]').click();nav(p,'history');check('staff history reflected in owner',p.locator('main tr').filter(has_text='朝便 A').filter(has_text='完了').count()>=1);capture('flow-staff-history',p);p.reload();p.locator('#login input').fill('1234');p.locator('#login button').click();nav(p,'changes');check('reload resets fictional change',p.get_by_text('撮影専用・架空変更依頼',exact=True).count()==0);ctx.close();browser.close()
           except Exception as e:
               checks.append({'test':'capture session','status':'FAIL','reason':str(e),'trace':traceback.format_exc()});print(traceback.format_exc())
           finally:
